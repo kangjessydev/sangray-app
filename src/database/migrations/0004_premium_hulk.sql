@@ -1,0 +1,2 @@
+ALTER TABLE "products" ADD COLUMN "original_price" bigint;--> statement-breakpoint
+ALTER TABLE "products" ADD CONSTRAINT "products_original_price_ck" CHECK ("products"."original_price" is null or "products"."original_price" >= 0);

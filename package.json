@@ -1,0 +1,46 @@
+{
+  "name": "cafe-ordering-api",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "nest build",
+    "start": "nest start",
+    "start:dev": "nest start --watch",
+    "start:prod": "node dist/main.js",
+    "lint": "tsc --noEmit",
+    "test": "npm run build && node --test --test-concurrency=1 \"dist/**/*.spec.js\"",
+    "verify:fe": "npm --prefix frontend run lint && npm --prefix frontend run test && npm --prefix frontend run build",
+    "verify:all": "npm run lint && npm test && npm run verify:fe",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "db:seed": "nest build && node dist/database/seed.js",
+    "db:apply-initial": "psql -v ON_ERROR_STOP=1 -f src/database/migrations/0000_initial.sql",
+    "db:studio": "drizzle-kit studio",
+    "db:check": "drizzle-kit check"
+  },
+  "dependencies": {
+    "@nestjs/common": "^11.0.0",
+    "@nestjs/config": "^4.0.0",
+    "@nestjs/core": "^11.0.0",
+    "@nestjs/platform-express": "^11.0.0",
+    "@nestjs/throttler": "^6.8.0",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^16.5.0",
+    "drizzle-orm": "^0.44.0",
+    "helmet": "^8.3.0",
+    "pg": "^8.16.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "web-push": "^4.0.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "^11.0.0",
+    "@types/cookie-parser": "^1.4.10",
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.15.0",
+    "@types/web-push": "^3.6.4",
+    "drizzle-kit": "^0.31.0",
+    "typescript": "^5.8.0"
+  }
+}

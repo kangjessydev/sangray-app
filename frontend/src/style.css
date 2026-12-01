@@ -1,0 +1,86 @@
+@import './styles/transitions.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  body {
+    min-height: 100vh;
+    min-height: 100dvh;
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  * {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  *::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Accessibility focus visible ring */
+  *:focus-visible {
+    outline: 2px solid #1B5E3B;
+    outline-offset: 2px;
+  }
+
+  /* Support reduced motion */
+  @media (prefers-reduced-motion: reduce) {
+    *, ::before, ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom scrollbar hiding for horizontal category tabs */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Reusable single-token SortableJS / vue-draggable-plus classes (tanpa spasi) */
+.sangray-drag-handle {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.sangray-drag-chosen {
+  box-shadow: 0 4px 12px rgb(15 56 34 / 0.1), 0 0 0 1.5px rgb(15 56 34 / 0.25);
+}
+
+.sangray-drag-fallback {
+  scale: 1.02;
+  rotate: 0.5deg;
+  opacity: 0.98;
+  box-shadow: 0 20px 36px -8px rgb(15 56 34 / 0.22), 0 0 0 2px #0F3822;
+}
+
+.sangray-drag-ghost {
+  background-color: #EAF2EC !important;
+  border: 2px dashed rgb(15 56 34 / 0.35) !important;
+  box-shadow: none !important;
+}
+
+.sangray-drag-ghost > * {
+  opacity: 0.16;
+}

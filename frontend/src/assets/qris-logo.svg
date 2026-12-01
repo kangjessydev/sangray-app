@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 48" role="img" aria-label="QRIS">
+  <!-- Signature QRIS red top-left & bottom-right pixel brackets -->
+  <path d="M8 6h14v4H12v10H8V6z" fill="#D71920"/>
+  <path d="M112 42H98v-4h10V28h4v14z" fill="#D71920"/>
+  <!-- Bold geometric QRIS wordmark -->
+  <text
+    x="60"
+    y="32"
+    text-anchor="middle"
+    font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+    font-size="25"
+    font-weight="900"
+    letter-spacing="1.5"
+    fill="#111827"
+  >QRIS</text>
+</svg>

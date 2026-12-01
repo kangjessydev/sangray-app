@@ -1,0 +1,62 @@
+# Dependencies
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+*.log
+
+# Production artifacts & build caches
+dist/
+build/
+*.tsbuildinfo
+.vite/
+.cache/
+
+# Environment files
+.env
+.env.local
+.env.*
+.env.*.local
+!.env.example
+
+# Keys, certificates & local databases
+*.pem
+*.key
+*.p12
+*.db
+*.sqlite*
+
+# OS and Editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Testing & Coverage
+coverage/
+*.lcov
+.nyc_output
+playwright-report/
+test-results/
+
+# Temp files
+/tmp/
+
+# Internal workspace & archive artifacts
+.agents/
+prompt.md
+cafe-ordering-blueprint.zip
+
+# Database backups & raw SQL dumps (except tracked Drizzle migrations & ops role templates)
+backups/
+*.sql
+*.dump
+!src/database/migrations/*.sql
+!docs/ops/*.sql
