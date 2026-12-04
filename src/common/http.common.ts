@@ -136,6 +136,12 @@ export function mapPostgresError(
         message: 'Format atau nilai tanggal/waktu tidak valid',
         code,
       };
+    case '22003':
+      return {
+        status: HttpStatus.BAD_REQUEST,
+        message: 'Nilai angka melebihi batas yang diizinkan database',
+        code,
+      };
     default:
       return null;
   }

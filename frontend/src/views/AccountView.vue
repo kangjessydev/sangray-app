@@ -33,7 +33,12 @@ import {
   sanitizeAddressNote,
   useGuestProfileStore,
 } from '../stores/guestProfile';
+import { useCartStore } from '../stores/cart';
 import { useToastStore } from '../stores/toast';
+import {
+  clearAllCustomerBrowserData,
+  countActiveLocalCustomerOrders,
+} from '../utils/customerStorageReset';
 import {
   fetchOperationalSettingsFromApi,
   loadBusinessProfile,
@@ -46,10 +51,12 @@ import AddressMapSheet from '../components/AddressMapSheet.vue';
 
 const router = useRouter();
 const guestStore = useGuestProfileStore();
+const cartStore = useCartStore();
 const toastStore = useToastStore();
 
 const isPrivacyDrawerOpen = ref(false);
 const isClearDrawerOpen = ref(false);
+const activeLocalOrdersCount = ref(0);
 
 // Profil usaha & jam operasional outlet (sinkron dari v2OperationalStorage)
 const businessProfile = ref<BusinessProfileSettings>(loadBusinessProfile());
@@ -153,7 +160,7 @@ function handleSaveProfile() {
     return;
   }
   if (!isValidIndonesianWhatsapp(formPhone.value)) {
-    formError.value = 'Nomor WhatsApp harus 8–15 digit angka setelah +62 (contoh: 81234567890).';
+    formError.value = 'Nomor WhatsApp harus 8–14 digit angka setelah +62 (contoh: 81234567890).';
     return;
   }
 
@@ -182,15 +189,22 @@ function handleOpenWhatsApp() {
   window.open(`https://wa.me/${waNumber}?text=${msg}`, '_blank', 'noopener,noreferrer');
 }
 
+function openClearDrawer() {
+  activeLocalOrdersCount.value = countActiveLocalCustomerOrders();
+  isClearDrawerOpen.value = true;
+}
+
 function handleConfirmClear() {
   guestStore.clearProfile();
+  cartStore.clearCart();
+  clearAllCustomerBrowserData();
   isClearDrawerOpen.value = false;
-  toastStore.success('Data profil berhasil dihapus dari browser ini.');
+  window.location.replace('/');
 }
 </script>
 
 <template>
-  <div class="min-h-screen bg-[#F3F7F4] text-gray-900 font-sans pb-28 max-w-md mx-auto relative select-none">
+  <div class="min-h-screen bg-[#F3F7F4] text-gray-900 font-sans pb-36 max-w-md mx-auto relative select-none">
     <!-- 1. TOP BAR V2 -->
     <AppHeader sticky />
 
@@ -481,7 +495,7 @@ function handleConfirmClear() {
       <section class="pt-1 space-y-3">
         <button
           type="button"
-          @click="isClearDrawerOpen = true"
+          @click="openClearDrawer"
           class="w-full h-11 rounded-2xl bg-white border border-red-200/80 text-red-600 text-xs font-bold flex items-center justify-center gap-2 hover:bg-red-50/70 active:scale-[0.98] transition-[transform,background-color] duration-150 cursor-pointer shadow-2xs"
         >
           <Trash2 class="h-4 w-4 stroke-[2]" />
@@ -565,8 +579,14 @@ function handleConfirmClear() {
                 Hapus Data dari Browser?
               </DrawerTitle>
               <DrawerDescription class="text-xs text-gray-500 leading-relaxed max-w-xs mx-auto">
-                Nama, nomor HP, alamat antar, dan catatan pesanan default yang tersimpan di perangkat ini akan dihapus.
+                Seluruh data lokal di browser ini (profil, alamat, keranjang, riwayat &amp; token lacak pesanan, favorit, voucher) akan dihapus dan halaman dimuat ulang.
               </DrawerDescription>
+            </div>
+            <div
+              v-if="activeLocalOrdersCount > 0"
+              class="rounded-2xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-left text-[11px] font-medium text-amber-900 leading-relaxed"
+            >
+              Anda masih memiliki <strong class="font-bold">{{ activeLocalOrdersCount }} pesanan aktif</strong> di browser ini. Pastikan invoice atau tautan lacak sudah diunduh/disimpan sebelum menghapus.
             </div>
           </div>
 
@@ -650,7 +670,7 @@ function handleConfirmClear() {
                   :value="formPhone"
                   type="tel"
                   inputmode="numeric"
-                  maxlength="15"
+                  maxlength="14"
                   placeholder="81234567890"
                   class="flex-1 h-full px-3 bg-transparent text-xs font-semibold text-gray-900 placeholder:text-gray-400 placeholder:font-medium focus:outline-none tabular-nums min-w-0"
                   @input="handlePhoneInput"

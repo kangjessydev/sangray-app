@@ -1,22 +1,40 @@
 import { z } from 'zod';
 
+export const MAX_PG_BIGINT = 9_223_372_036_854_775_807n;
+
+function strictCoerceNumber(schema: z.ZodNumber) {
+  return z.preprocess((v) => {
+    if (v === undefined) return undefined;
+    if (v === null || typeof v === 'boolean' || Array.isArray(v)) return Number.NaN;
+    if (typeof v === 'string') {
+      const trimmed = v.trim();
+      return trimmed === '' ? Number.NaN : Number(trimmed);
+    }
+    return v;
+  }, schema);
+}
+
 const nonNegativeBigInt = z
   .union([
     z.bigint(),
     z.number().int().finite(),
-    z.string().trim().regex(/^\d+$/, 'Harus berupa angka bulat non-negatif'),
+    z.string().trim().regex(/^\d{1,19}$/, 'Harus berupa angka bulat non-negatif maksimal 19 digit'),
   ])
   .transform((val) => BigInt(val))
-  .refine((val) => val >= 0n, { message: 'Nilai rupiah tidak boleh negatif' });
+  .refine((val) => val >= 0n && val <= MAX_PG_BIGINT, {
+    message: 'Nilai rupiah harus antara 0 s/d 9223372036854775807',
+  });
 
 export const deliveryQuoteSchema = z
   .object({
     orderType: z.enum(['delivery', 'pickup']).default('delivery'),
-    latitude: z.coerce.number().min(-90).max(90).optional(),
-    longitude: z.coerce.number().min(-180).max(180).optional(),
+    latitude: strictCoerceNumber(z.number().finite().min(-90).max(90)).optional(),
+    longitude: strictCoerceNumber(z.number().finite().min(-180).max(180)).optional(),
     preferredDeliveryType: z
       .string()
       .trim()
+      .min(1)
+      .max(40, 'Kode metode pengiriman maksimal 40 karakter')
       .regex(/^[a-z0-9_]+$/, 'Kode metode pengiriman tidak valid')
       .optional(),
     scheduledSlotStart: z.string().datetime({ offset: true }).nullable().optional(),

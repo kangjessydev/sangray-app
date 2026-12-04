@@ -61,6 +61,8 @@ interface UseCheckoutSubmitOptions {
   appliedPromoCode: Ref<string | null>;
   exitIntentClaimed: Ref<boolean>;
   orderNote?: Ref<string>;
+  isFetchingQuote?: Ref<boolean>;
+  isEvaluatingPromos?: Ref<boolean>;
   onOpenReceiverSheet: () => void;
   onOpenMapSheet: () => void;
   onOpenScheduleSheet: () => void;
@@ -103,6 +105,8 @@ export function useCheckoutSubmit(options: UseCheckoutSubmitOptions) {
     appliedPromoCode,
     exitIntentClaimed,
     orderNote,
+    isFetchingQuote,
+    isEvaluatingPromos,
     onOpenReceiverSheet,
     onOpenMapSheet,
     onOpenScheduleSheet,
@@ -205,16 +209,15 @@ export function useCheckoutSubmit(options: UseCheckoutSubmitOptions) {
 
     const isCurrentValid =
       (paymentMethodCode.value === 'gopay_qris' && paymentOps.value.qrisEnabled) ||
-      (paymentMethodCode.value === 'bank_transfer' && paymentOps.value.bankTransferEnabled) ||
-      (paymentMethodCode.value === 'cash' && isCodAllowed.value);
+      (paymentMethodCode.value === 'bank_transfer' && paymentOps.value.bankTransferEnabled);
 
     if (!isCurrentValid) {
       if (paymentOps.value.qrisEnabled) {
         paymentMethodCode.value = 'gopay_qris';
       } else if (paymentOps.value.bankTransferEnabled) {
         paymentMethodCode.value = 'bank_transfer';
-      } else if (isCodAllowed.value) {
-        paymentMethodCode.value = 'cash';
+      } else {
+        paymentMethodCode.value = '';
       }
     }
   });
@@ -305,12 +308,20 @@ export function useCheckoutSubmit(options: UseCheckoutSubmitOptions) {
   }
 
   async function handleSubmitCheckout() {
-    if (submitting.value || hasSubmittedOrder.value) return;
+    if (
+      submitting.value ||
+      hasSubmittedOrder.value ||
+      isFetchingQuote?.value ||
+      isEvaluatingPromos?.value
+    ) {
+      return;
+    }
     checkoutError.value = null;
 
-    // Blokir submit saat toko sedang tutup HANYA jika bukan pesanan terjadwal yang valid (F-C17)
+    // Blokir submit saat toko sedang tutup HANYA jika bukan pesanan terjadwal/pre-order yang valid (F-C17)
     const isScheduledReady = timingMode.value === 'scheduled' && Boolean(selectedServerSlot.value);
-    if (!isStoreOpenNow.value && !isScheduledReady) {
+    const hasPreorderItem = cartStore.items.some((i) => Boolean(i.isPreorder));
+    if (!isStoreOpenNow.value && !isScheduledReady && !hasPreorderItem) {
       checkoutError.value = storeClosedBannerText.value;
       toastStore.error('Kafe Sedang Tutup', storeClosedBannerText.value);
       return;
@@ -336,7 +347,7 @@ export function useCheckoutSubmit(options: UseCheckoutSubmitOptions) {
     if (orderType.value === 'delivery') {
       if (!guestStore.profile.address.trim()) {
         checkoutError.value = 'Alamat antar wajib diisi untuk pesanan antar.';
-        onOpenReceiverSheet();
+        onOpenMapSheet();
         return;
       }
       // Wajib pin peta valid untuk delivery (F-C08) — dilarang fallback ke koordinat kafe
@@ -463,12 +474,11 @@ export function useCheckoutSubmit(options: UseCheckoutSubmitOptions) {
         }
       }
 
-      const hasPreorderItem = cartStore.items.some((i) => Boolean(i.isPreorder));
       const resolvedTimingType: 'asap' | 'scheduled' | 'preorder' =
-        timingMode.value === 'scheduled'
-          ? 'scheduled'
-          : hasPreorderItem
-            ? 'preorder'
+        hasPreorderItem
+          ? 'preorder'
+          : timingMode.value === 'scheduled'
+            ? 'scheduled'
             : 'asap';
 
       const deliveryLat =
@@ -486,8 +496,8 @@ export function useCheckoutSubmit(options: UseCheckoutSubmitOptions) {
         customerNote: combinedCustomerNote,
         orderType: orderType.value,
         deliveryTimingType: resolvedTimingType,
-        deliverySlotStart: slotIso.start,
-        deliverySlotEnd: slotIso.end,
+        deliverySlotStart: resolvedTimingType === 'scheduled' ? slotIso.start : undefined,
+        deliverySlotEnd: resolvedTimingType === 'scheduled' ? slotIso.end : undefined,
         deliveryAddress: finalDeliveryAddress,
         latitude: deliveryLat,
         longitude: deliveryLng,
@@ -591,7 +601,11 @@ export function useCheckoutSubmit(options: UseCheckoutSubmitOptions) {
       cartStore.clearCart();
       saveSelectedCheckoutVoucherCode(null);
 
-      if (isCod) {
+      const isAlreadyPaid =
+        serverOrder.paymentStatus === 'paid' ||
+        parseBigIntSafe(serverOrder.totalAmount, 1n) === 0n;
+
+      if (isCod || isAlreadyPaid) {
         await router.push({
           path: `/tracking/${encodeURIComponent(orderId)}`,
           query: { t: rawAccessToken },

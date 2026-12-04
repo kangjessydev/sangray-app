@@ -49,6 +49,19 @@ async function refreshFromApi(force = false): Promise<void> {
 function handleWindowFocus(): void {
   syncFromLocalCache();
   void refreshFromApi(false);
+  void notificationStore.syncGuestNotifications(false);
+}
+
+function handleVisibilityChange(): void {
+  if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+    handleWindowFocus();
+  }
+}
+
+function handleServiceWorkerMessage(event: MessageEvent): void {
+  if (event.data && event.data.type === 'SANGRAY_PUSH_RECEIVED') {
+    void notificationStore.syncGuestNotifications(true);
+  }
 }
 
 const liveStatus = computed(() =>
@@ -86,6 +99,10 @@ onMounted(() => {
   void notificationStore.syncGuestNotifications(false);
   unsubscribeOps = subscribeOperationalSettingsUpdated(syncFromLocalCache);
   window.addEventListener('focus', handleWindowFocus);
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', handleServiceWorkerMessage);
+  }
   tickTimer = window.setInterval(() => {
     nowTick.value = new Date();
   }, 60_000);
@@ -94,6 +111,10 @@ onMounted(() => {
 onUnmounted(() => {
   unsubscribeOps?.();
   window.removeEventListener('focus', handleWindowFocus);
+  document.removeEventListener('visibilitychange', handleVisibilityChange);
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.removeEventListener('message', handleServiceWorkerMessage);
+  }
   if (tickTimer !== null) {
     window.clearInterval(tickTimer);
     tickTimer = null;

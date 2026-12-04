@@ -202,7 +202,7 @@ export function useAdminPromos() {
   });
 
   async function handleToggleActive(promo: V2PromoRule): Promise<void> {
-    if (togglingPromoId.value) return;
+    if (togglingPromoId.value || isSavingPromo.value || isDeletingPromo.value) return;
     togglingPromoId.value = promo.id;
     try {
       const updated = await updateAdminPromoApi(promo.id, { isActive: !promo.isActive });
@@ -218,11 +218,15 @@ export function useAdminPromos() {
   }
 
   async function savePromo(input: V2PromoInput): Promise<boolean> {
-    if (isSavingPromo.value) return false;
+    if (isSavingPromo.value || togglingPromoId.value || isDeletingPromo.value) return false;
     isSavingPromo.value = true;
     try {
       if (input.id) {
-        const updated = await updateAdminPromoApi(input.id, input);
+        const existing = promos.value.find((item) => item.id === input.id);
+        const updated = await updateAdminPromoApi(input.id, {
+          ...input,
+          backendDiscountType: input.backendDiscountType ?? existing?.backendDiscountType,
+        });
         promos.value = promos.value.map((item) => (item.id === updated.id ? updated : item));
         toastStore.success(`Promo ${updated.code} diperbarui`);
       } else {
@@ -240,12 +244,19 @@ export function useAdminPromos() {
   }
 
   async function deletePromo(target: V2PromoRule): Promise<boolean> {
-    if (isDeletingPromo.value) return false;
+    if (isDeletingPromo.value || togglingPromoId.value || isSavingPromo.value) return false;
     isDeletingPromo.value = true;
     try {
-      await deleteAdminPromoApi(target.id);
-      promos.value = promos.value.filter((item) => item.id !== target.id);
-      toastStore.success(`Promo ${target.code} dihapus`);
+      const result = await deleteAdminPromoApi(target.id);
+      if (result.archived) {
+        promos.value = promos.value.map((item) =>
+          item.id === target.id ? { ...item, isActive: false } : item,
+        );
+        toastStore.success(`Promo ${target.code} diarsipkan (nonaktif)`);
+      } else {
+        promos.value = promos.value.filter((item) => item.id !== target.id);
+        toastStore.success(`Promo ${target.code} dihapus`);
+      }
       return true;
     } catch (err) {
       toastStore.error(extractApiErrorMessage(err, 'Gagal menghapus promo di server.'));

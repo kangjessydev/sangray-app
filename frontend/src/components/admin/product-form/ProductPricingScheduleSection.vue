@@ -9,11 +9,6 @@ defineProps<{
   prepTime: string;
   isAvailable: boolean;
   isActive: boolean;
-  isPreorder: boolean;
-  preorderLeadDays: number;
-  preorderNote: string;
-  poBatchId?: string | null;
-  poBatches?: Array<{ id: string; name: string }>;
 }>();
 
 const emit = defineEmits<{
@@ -22,10 +17,6 @@ const emit = defineEmits<{
   (e: 'update:originalPriceInput', value: string): void;
   (e: 'update:isAvailable', value: boolean): void;
   (e: 'update:isActive', value: boolean): void;
-  (e: 'update:isPreorder', value: boolean): void;
-  (e: 'update:preorderLeadDays', value: number): void;
-  (e: 'update:preorderNote', value: string): void;
-  (e: 'update:poBatchId', value: string | null): void;
   (e: 'open-prep-time'): void;
 }>();
 
@@ -41,13 +32,6 @@ function onOriginalPriceInput(event: Event) {
   const formatted = formatThousands(target.value);
   target.value = formatted;
   emit('update:originalPriceInput', formatted);
-}
-
-function onPreorderLeadDaysInput(event: Event) {
-  const target = event.target as HTMLInputElement;
-  const digits = target.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
-  target.value = digits;
-  emit('update:preorderLeadDays', digits ? Number(digits) : 0);
 }
 </script>
 
@@ -186,88 +170,6 @@ function onPreorderLeadDaysInput(event: Event) {
             :class="isActive ? 'translate-x-5' : 'translate-x-0'"
           />
         </button>
-      </div>
-
-      <!-- Mode Pre-Order -->
-      <div class="p-3.5 space-y-3">
-        <div class="flex items-center justify-between gap-3">
-          <div>
-            <p class="text-xs font-bold text-gray-900">Mode Pre-Order (PO)</p>
-            <p class="text-[11px] text-gray-500">Aktifkan untuk menu yang perlu waktu persiapan</p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            :aria-checked="isPreorder"
-            aria-label="Mode Pre-Order"
-            @click="emit('update:isPreorder', !isPreorder)"
-            class="w-11 h-6 rounded-full p-0.5 transition-colors duration-150 shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]/40"
-            :class="isPreorder ? 'bg-[#0F3822]' : 'bg-gray-300'"
-          >
-            <span
-              class="block w-5 h-5 rounded-full bg-white shadow-xs transition-transform duration-150"
-              :class="isPreorder ? 'translate-x-5' : 'translate-x-0'"
-            />
-          </button>
-        </div>
-
-        <div v-if="isPreorder" class="pt-3 border-t border-gray-200/60 space-y-3">
-          <div class="space-y-1.5">
-            <label for="preorder-lead-days" class="text-xs font-bold text-gray-700 block">
-              Estimasi Lead Time (Hari)
-            </label>
-            <input
-              id="preorder-lead-days"
-              :value="preorderLeadDays || ''"
-              @input="onPreorderLeadDaysInput"
-              type="text"
-              inputmode="numeric"
-              placeholder="1"
-              class="w-full h-11 px-3.5 rounded-2xl border border-gray-200 bg-white text-xs font-semibold text-gray-900 tabular-nums placeholder:text-gray-400 placeholder:font-normal focus:outline-none focus:border-[#0F3822] focus:ring-2 focus:ring-[#0F3822]/15"
-            />
-          </div>
-
-          <div class="space-y-1.5">
-            <label for="preorder-note" class="text-xs font-bold text-gray-700 block">
-              Catatan Pre-Order
-            </label>
-            <input
-              id="preorder-note"
-              :value="preorderNote"
-              @input="emit('update:preorderNote', ($event.target as HTMLInputElement).value)"
-              type="text"
-              placeholder="Contoh: Siap diambil atau dikirim H+1 pemesanan"
-              class="w-full h-11 px-3.5 rounded-2xl border border-gray-200 bg-white text-xs font-semibold text-gray-900 placeholder:text-gray-400 placeholder:font-normal focus:outline-none focus:border-[#0F3822] focus:ring-2 focus:ring-[#0F3822]/15"
-            />
-          </div>
-
-          <div class="space-y-1.5">
-            <label for="preorder-batch-id" class="text-xs font-bold text-gray-700 block">
-              Batch Pre-Order <span class="text-gray-400 font-normal">(Opsional)</span>
-            </label>
-            <select
-              id="preorder-batch-id"
-              :value="poBatchId || ''"
-              @change="emit('update:poBatchId', ($event.target as HTMLSelectElement).value || null)"
-              class="w-full h-11 px-3.5 rounded-2xl border border-gray-200 bg-white text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#0F3822] focus:ring-2 focus:ring-[#0F3822]/15"
-            >
-              <option value="">Tanpa Batch PO (Umum)</option>
-              <option
-                v-for="batch in poBatches || []"
-                :key="batch.id"
-                :value="batch.id"
-              >
-                {{ batch.name }}
-              </option>
-              <option
-                v-if="poBatchId && !(poBatches || []).some((b) => b.id === poBatchId)"
-                :value="poBatchId"
-              >
-                Batch tersimpan ({{ poBatchId.slice(0, 8) }}…)
-              </option>
-            </select>
-          </div>
-        </div>
       </div>
     </div>
   </section>

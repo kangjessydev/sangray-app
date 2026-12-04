@@ -67,16 +67,36 @@ export class PromotionsService {
     adminUserId?: string,
   ) {
     if (!sendNotification || !promo.isActive || !this.notificationsService) return;
+    const now = new Date();
+    if (
+      isPromoExpiredByDate(promo.validUntil, now) ||
+      (promo.endsAt && promo.endsAt.getTime() <= now.getTime())
+    ) {
+      return;
+    }
+
+    const fallbackBody = promo.code?.trim()
+      ? `Gunakan kode ${promo.code.trim()} untuk menikmati promo spesial Sangray Kopi & Culture!`
+      : 'Promo spesial Sangray Kopi & Culture otomatis berlaku saat checkout!';
+
+    let expiresAt: string | null = null;
+    if (promo.endsAt && promo.endsAt.getTime() > now.getTime()) {
+      expiresAt = promo.endsAt.toISOString();
+    } else if (promo.validUntil && /^\d{4}-\d{2}-\d{2}$/.test(promo.validUntil.trim())) {
+      const parsedValidUntil = new Date(`${promo.validUntil.trim()}T23:59:59+07:00`);
+      if (Number.isFinite(parsedValidUntil.getTime()) && parsedValidUntil.getTime() > now.getTime()) {
+        expiresAt = parsedValidUntil.toISOString();
+      }
+    }
     try {
       await this.notificationsService.createAdminBroadcast(
         {
           category: 'promo',
           title: `Promo Baru: ${promo.name}`.slice(0, 140),
-          body:
-            promo.description?.trim() ||
-            `Gunakan kode ${promo.code ?? ''} untuk menikmati promo spesial Sangray Kopi & Culture!`.trim(),
+          body: promo.description?.trim() || fallbackBody,
           imageUrl: null,
           targetPath: '/promo',
+          expiresAt,
           isPinned: false,
           sendPush: true,
         },

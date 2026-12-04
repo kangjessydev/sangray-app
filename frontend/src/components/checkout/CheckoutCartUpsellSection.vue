@@ -16,6 +16,7 @@ export interface CheckoutUpsellProduct {
   hasOptions: boolean;
   category: 'pastry' | 'drink';
   isPreorder: boolean;
+  poBatchId?: string | null;
   defaultVariantId?: string;
   defaultVariantName?: string;
   defaultVariantAdjustment?: number;
@@ -44,6 +45,7 @@ function toCheckoutUpsellProduct(product: V2CatalogProduct): CheckoutUpsellProdu
     hasOptions: hasActiveVariants || hasActiveAddons,
     category: resolveUpsellCategory(product),
     isPreorder: Boolean(product.isPreorder),
+    poBatchId: product.poBatchId ?? null,
     defaultVariantId: defaultVariant?.id,
     defaultVariantName: defaultVariant?.name,
     defaultVariantAdjustment: defaultVariant?.priceAdjustment ?? 0,
@@ -146,6 +148,7 @@ const recommendedUpsells = computed<CheckoutUpsellProduct[]>(() => {
   if (catalog.length === 0) return [];
 
   const isPreorderCart = props.items.some((i) => i.isPreorder);
+  const cartPoBatchId = props.items.find((i) => i.isPreorder && i.poBatchId)?.poBatchId ?? null;
   const inCartKeys = new Set<string>();
   for (const item of props.items) {
     inCartKeys.add(item.productId);
@@ -158,6 +161,8 @@ const recommendedUpsells = computed<CheckoutUpsellProduct[]>(() => {
         p.isActive &&
         p.isAvailable &&
         Boolean(p.isPreorder) === isPreorderCart &&
+        (!isPreorderCart || !cartPoBatchId || (p.poBatchId ?? null) === cartPoBatchId) &&
+        ((p.variants?.length ?? 0) === 0 || (p.variants ?? []).some((v) => v.isAvailable !== false)) &&
         !inCartKeys.has(p.id) &&
         !inCartKeys.has(p.slug),
     )

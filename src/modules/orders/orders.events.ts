@@ -16,6 +16,7 @@ export interface OrderStreamPayload {
 
 const SSE_HEARTBEAT_INTERVAL_MS = 25_000;
 const MAX_SSE_CONNECTIONS_PER_ORDER = 5;
+const MAX_ADMIN_SSE_CONNECTIONS = 20;
 const MAX_SSE_CONNECTIONS_TOTAL = 200;
 const MAX_SSE_DURATION_MS = 30 * 60 * 1000;
 const TERMINAL_ORDER_STATUSES = new Set(['completed', 'cancelled']);
@@ -29,6 +30,7 @@ export class OrderEventsService implements OnModuleDestroy {
   private readonly updates$ = new Subject<OrderStreamPayload>();
   private readonly destroy$ = new Subject<void>();
   private readonly connectionsByOrder = new Map<string, number>();
+  private adminConnections = 0;
   private totalConnections = 0;
 
   onModuleDestroy(): void {
@@ -36,6 +38,7 @@ export class OrderEventsService implements OnModuleDestroy {
     this.destroy$.complete();
     this.updates$.complete();
     this.connectionsByOrder.clear();
+    this.adminConnections = 0;
     this.totalConnections = 0;
   }
 
@@ -149,6 +152,76 @@ export class OrderEventsService implements OnModuleDestroy {
         } else {
           this.connectionsByOrder.set(target, prev - 1);
         }
+        this.totalConnections = Math.max(0, this.totalConnections - 1);
+      };
+    });
+  }
+
+  streamAdminOrders(options?: { maxDurationMs?: number }): Observable<MessageEvent> {
+    const maxDurationMs = options?.maxDurationMs ?? MAX_SSE_DURATION_MS;
+
+    const assertAdminCapacity = () => {
+      if (
+        this.adminConnections >= MAX_ADMIN_SSE_CONNECTIONS ||
+        this.totalConnections >= MAX_SSE_CONNECTIONS_TOTAL
+      ) {
+        throw new HttpException(
+          'Terlalu banyak koneksi pemantauan staf aktif. Silakan coba lagi nanti.',
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+    };
+
+    assertAdminCapacity();
+
+    return new Observable<MessageEvent>((subscriber) => {
+      assertAdminCapacity();
+      this.adminConnections += 1;
+      this.totalConnections += 1;
+
+      const connected$ = of<MessageEvent>({
+        type: 'connected',
+        data: {
+          scope: 'admin_orders',
+          connectedAt: new Date().toISOString(),
+        },
+      });
+
+      const events$ = this.updates$.pipe(
+        map(
+          (event): MessageEvent => ({
+            type: 'order_update',
+            data: event,
+          }),
+        ),
+      );
+
+      const heartbeat$ = interval(SSE_HEARTBEAT_INTERVAL_MS).pipe(
+        map(
+          (): MessageEvent => ({
+            type: 'ping',
+            data: { ts: Date.now() },
+          }),
+        ),
+      );
+
+      const sub = merge(connected$, events$, heartbeat$)
+        .pipe(takeUntil(this.destroy$))
+        .subscribe({
+          next: (ev) => subscriber.next(ev),
+          error: (err) => subscriber.error(err),
+          complete: () => subscriber.complete(),
+        });
+
+      const maxTimer = setTimeout(() => {
+        subscriber.complete();
+      }, maxDurationMs);
+      maxTimer.unref?.();
+
+      return () => {
+        clearTimeout(maxTimer);
+        sub.unsubscribe();
+        this.adminConnections = Math.max(0, this.adminConnections - 1);
         this.totalConnections = Math.max(0, this.totalConnections - 1);
       };
     });

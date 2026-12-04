@@ -1,7 +1,7 @@
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ApiError } from '@/api/client';
-import { useCartStore } from '@/stores/cart';
+import { useCartStore, type CartSegregationReason } from '@/stores/cart';
 import { useToastStore } from '@/stores/toast';
 import {
   isV2ProductFavorite,
@@ -68,7 +68,7 @@ export function useProductDetail() {
 
   const isCartSegregationSheetOpen = ref(false);
   const pendingCartItem = ref<CartItem | null>(null);
-  const segregationReason = ref<'mixing_po_with_regular' | 'mixing_regular_with_po' | null>(null);
+  const segregationReason = ref<CartSegregationReason | null>(null);
 
   const isShareDrawerOpen = ref(false);
   const isProfileDrawerOpen = ref(false);
@@ -109,7 +109,21 @@ export function useProductDetail() {
       } else {
         const product = await fetchPublicProductBySlug(rawSlug);
         currentProduct.value = product.isActive !== false ? product : undefined;
-        if (currentProduct.value?.categoryId) {
+        if (product.category !== undefined) {
+          currentCategory.value = product.category
+            ? {
+                id: product.category.id,
+                name: product.category.name,
+                slug: product.category.slug,
+                description: '',
+                imagePath: '',
+                sortOrder: 0,
+                isActive: true,
+                createdAt: '',
+                updatedAt: '',
+              }
+            : undefined;
+        } else if (currentProduct.value?.categoryId) {
           try {
             const catalog = await fetchPublicCatalog();
             currentCategory.value = catalog.categories.find(
@@ -481,6 +495,7 @@ export function useProductDetail() {
       isPreorder: prod.isPreorder,
       preorderLeadDays: prod.preorderLeadDays,
       preorderNote: prod.preorderNote,
+      poBatchId: prod.poBatchId ?? null,
     };
 
     if (editingCartItem.value) {

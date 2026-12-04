@@ -65,7 +65,7 @@ function handleSaveReceiver() {
     return;
   }
   if (!isValidIndonesianWhatsapp(formPhone.value)) {
-    receiverError.value = 'Nomor WhatsApp harus 8–15 digit angka setelah +62 (contoh: 81234567890).';
+    receiverError.value = 'Nomor WhatsApp harus 8–14 digit angka setelah +62 (contoh: 81234567890).';
     return;
   }
   emit('save', {
@@ -119,7 +119,7 @@ function handleSaveReceiver() {
             :value="formPhone"
             type="tel"
             inputmode="numeric"
-            maxlength="15"
+            maxlength="14"
             placeholder="81234567890"
             class="flex-1 h-full px-3 bg-transparent text-xs font-semibold text-gray-900 placeholder:text-gray-400 focus:outline-none tabular-nums min-w-0"
             @input="handlePhoneInput"

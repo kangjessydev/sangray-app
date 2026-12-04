@@ -100,7 +100,7 @@ const emit = defineEmits<{
         <div class="leading-snug">
           <p class="font-extrabold">Pembayaran Belum Lunas</p>
           <p class="mt-0.5 text-[11px] text-amber-900 tabular-nums">
-            Tagih sebesar <strong>{{ formatRupiah(order.totalAmount || 0) }}</strong> di kasir sebelum pesanan diserahkan.
+            Pastikan pembayaran digital (QRIS / Transfer) sebesar <strong>{{ formatRupiah(order.totalAmount || 0) }}</strong> sudah terverifikasi lunas sebelum pesanan diserahkan.
           </p>
         </div>
       </div>

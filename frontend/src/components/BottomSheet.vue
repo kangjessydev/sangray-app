@@ -34,7 +34,7 @@ const props = withDefaults(
     title: '',
     description: '',
     nested: false,
-    maxHeightClass: 'max-h-[90vh]',
+    maxHeightClass: 'max-h-[90dvh]',
     contentClass: 'p-5 pb-[max(1.75rem,env(safe-area-inset-bottom))]',
     hideHandle: false,
     showCloseButton: false,

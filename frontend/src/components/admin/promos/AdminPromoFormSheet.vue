@@ -38,7 +38,6 @@ const FORM_PROMO_TYPES: { value: V2PromoType; label: string }[] = [
 const PAYMENT_TARGET_OPTIONS: { value: V2TargetPaymentMethod; label: string }[] = [
   { value: 'gopay_qris', label: 'QRIS' },
   { value: 'bank_transfer', label: 'Transfer Bank' },
-  { value: 'cash', label: 'COD' },
 ];
 
 const DELIVERY_TARGET_OPTIONS: { value: V2TargetDeliveryType | 'all'; label: string }[] = [
@@ -89,9 +88,16 @@ const draftSendNotification = ref(false);
 const dynamicPaymentMethods = ref<PaymentMethodItem[]>([]);
 const dynamicShippingMethods = ref<ShippingMethodItem[]>([]);
 
+const todayWibIso = computed(() =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date()),
+);
+
 const paymentTargetOptions = computed<{ value: string; label: string }[]>(() => {
-  if (dynamicPaymentMethods.value.length > 0) {
-    return dynamicPaymentMethods.value.map((m) => ({ value: m.code, label: m.name }));
+  const activeCashless = dynamicPaymentMethods.value.filter(
+    (m) => m.isActive && m.archetype !== 'pay_on_fulfillment',
+  );
+  if (activeCashless.length > 0) {
+    return activeCashless.map((m) => ({ value: m.code, label: m.name }));
   }
   return PAYMENT_TARGET_OPTIONS;
 });
@@ -360,6 +366,12 @@ function handleSubmit(): void {
   }
   if (draftDiscountType.value === 'percentage' && discountValue > 100) {
     toastStore.error('Persentase potongan maksimal 100%');
+    return;
+  }
+
+  const cleanValidUntil = draftValidUntil.value.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(cleanValidUntil) && cleanValidUntil < todayWibIso.value) {
+    toastStore.error('Tanggal berakhir promo tidak boleh di masa lalu (WIB).');
     return;
   }
 
@@ -698,6 +710,7 @@ function handleSubmit(): void {
           <DatePickerField
             id="promo-valid-until"
             v-model="draftValidUntil"
+            :min-value="todayWibIso"
             title="Masa Berlaku Promo"
             placeholder="Pilih tanggal berakhir (opsional)"
           />

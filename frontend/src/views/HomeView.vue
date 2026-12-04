@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { formatRupiah } from '../api/client';
-import { useCartStore } from '../stores/cart';
+import { useCartStore, type CartSegregationReason } from '../stores/cart';
 import { useToastStore } from '../stores/toast';
 import { SANGRAY_CAFE_COORDS, useLocationStore } from '../stores/location';
 import { useGuestProfileStore } from '../stores/guestProfile';
@@ -142,16 +142,21 @@ async function loadCatalogFromApi(silent = false) {
   if (!silent || rawProducts.value.length === 0) {
     catalogLoading.value = true;
   }
-  catalogError.value = null;
+  if (!silent) {
+    catalogError.value = null;
+  }
   try {
     const res = await fetchPublicCatalog();
     rawCategories.value = res.categories;
     rawProducts.value = res.products;
+    catalogError.value = null;
   } catch (err) {
-    catalogError.value =
-      err instanceof Error && err.message
-        ? err.message
-        : 'Gagal memuat katalog menu dari server. Periksa koneksi internet Anda.';
+    if (!silent || rawProducts.value.length === 0) {
+      catalogError.value =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Gagal memuat katalog menu dari server. Periksa koneksi internet Anda.';
+    }
   } finally {
     catalogLoading.value = false;
   }
@@ -175,6 +180,31 @@ function handlePromosRefresh() {
   void loadPromosFromApi();
 }
 
+let lastForegroundSyncAt = 0;
+
+function handleForegroundRevalidate() {
+  refreshLocalPrefs();
+  const now = Date.now();
+  if (now - lastForegroundSyncAt < 15_000) return;
+  lastForegroundSyncAt = now;
+  void loadCatalogFromApi(true);
+  void loadPromosFromApi();
+  void fetchOperationalSettingsFromApi().then((res) => {
+    if (res.data?.businessProfile) {
+      businessProfile.value = res.data.businessProfile;
+    }
+    if (res.data?.deliveryOperations) {
+      deliveryOps.value = res.data.deliveryOperations;
+    }
+  });
+}
+
+function handleVisibilityChange() {
+  if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+    handleForegroundRevalidate();
+  }
+}
+
 function handleStorageSync(event: StorageEvent) {
   if (
     event.key === null ||
@@ -186,6 +216,7 @@ function handleStorageSync(event: StorageEvent) {
 }
 
 onMounted(() => {
+  lastForegroundSyncAt = Date.now();
   refreshLocalPrefs();
   void loadCatalogFromApi();
   void loadPromosFromApi();
@@ -201,7 +232,8 @@ onMounted(() => {
     window.addEventListener('storage', handleStorageSync);
     window.addEventListener(V2_PROMOS_UPDATED_EVENT, handlePromosRefresh);
     window.addEventListener(V2_FAVORITES_UPDATED_EVENT, refreshLocalPrefs);
-    window.addEventListener('focus', handlePromosRefresh);
+    window.addEventListener('focus', handleForegroundRevalidate);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
   }
 });
 
@@ -210,7 +242,8 @@ onUnmounted(() => {
     window.removeEventListener('storage', handleStorageSync);
     window.removeEventListener(V2_PROMOS_UPDATED_EVENT, handlePromosRefresh);
     window.removeEventListener(V2_FAVORITES_UPDATED_EVENT, refreshLocalPrefs);
-    window.removeEventListener('focus', handlePromosRefresh);
+    window.removeEventListener('focus', handleForegroundRevalidate);
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
   }
 });
 
@@ -358,7 +391,7 @@ function hasProductOptions(product: V2CatalogProduct): boolean {
 // Segregasi Keranjang (PO vs Reguler)
 const isCartSegregationSheetOpen = ref(false);
 const pendingCartItem = ref<CartItem | null>(null);
-const segregationReason = ref<'mixing_po_with_regular' | 'mixing_regular_with_po' | null>(null);
+const segregationReason = ref<CartSegregationReason | null>(null);
 
 function handleAddProduct(product: V2CatalogProduct) {
   if (!product.isAvailable) {

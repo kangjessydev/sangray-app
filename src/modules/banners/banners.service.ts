@@ -47,8 +47,13 @@ export class BannersService {
   private async maybeBroadcastBanner(
     banner: typeof banners.$inferSelect,
     sendNotification?: boolean,
+    adminUserId?: string,
   ) {
     if (!sendNotification || !banner.isActive || !this.notificationsService) return;
+    const expiresAt =
+      banner.endsAt && banner.endsAt.getTime() > Date.now()
+        ? banner.endsAt.toISOString()
+        : null;
     try {
       await this.notificationsService.createAdminBroadcast(
         {
@@ -60,10 +65,11 @@ export class BannersService {
             'Lihat penawaran spesial terbaru dari Sangray Kopi & Culture!',
           imageUrl: banner.imageUrl ?? null,
           targetPath: banner.targetPath || `/promo/${banner.slug}`,
+          expiresAt,
           isPinned: false,
           sendPush: true,
         },
-        undefined,
+        adminUserId,
         { bannerId: banner.id },
       );
     } catch (err) {
@@ -161,7 +167,7 @@ export class BannersService {
           isActive: promotions.isActive,
         })
         .from(promotions)
-        .where(inArray(promotions.id, promoIds));
+        .where(and(inArray(promotions.id, promoIds), eq(promotions.isActive, true)));
 
       for (const pr of prms) {
         promoMap.set(pr.id, {
@@ -319,13 +325,19 @@ export class BannersService {
         });
       }
 
-      fullProducts = prods.map((p) => ({
-        ...p,
-        price: p.price.toString(),
-        originalPrice: p.originalPrice ? p.originalPrice.toString() : null,
-        variants: variantsByProduct[p.id] || [],
-        addonGroups: groupsByProduct[p.id] || [],
-      }));
+      const productById = new Map<string, any>();
+      for (const p of prods) {
+        productById.set(p.id, {
+          ...p,
+          price: p.price.toString(),
+          originalPrice: p.originalPrice ? p.originalPrice.toString() : null,
+          variants: variantsByProduct[p.id] || [],
+          addonGroups: groupsByProduct[p.id] || [],
+        });
+      }
+      fullProducts = relProducts
+        .map((r) => productById.get(r.productId))
+        .filter(Boolean);
     }
 
     // Ambil relasi promosi lengkap
@@ -339,25 +351,68 @@ export class BannersService {
     let fullPromos: any[] = [];
 
     if (promoIds.length > 0) {
-      const prms = await this.db
-        .select()
-        .from(promotions)
-        .where(
-          and(
-            inArray(promotions.id, promoIds),
-            publicMode ? eq(promotions.isActive, true) : sql`TRUE`,
-          ),
-        );
+      const prms = publicMode
+        ? await this.db
+            .select({
+              id: promotions.id,
+              name: promotions.name,
+              description: promotions.description,
+              code: promotions.code,
+              discountType: promotions.discountType,
+              discountValue: promotions.discountValue,
+              minimumSubtotal: promotions.minimumSubtotal,
+              maximumDiscount: promotions.maximumDiscount,
+              maximumDeliverySubsidy: promotions.maximumDeliverySubsidy,
+              startsAt: promotions.startsAt,
+              endsAt: promotions.endsAt,
+              isActive: promotions.isActive,
+              isStackable: promotions.isStackable,
+            })
+            .from(promotions)
+            .where(and(inArray(promotions.id, promoIds), eq(promotions.isActive, true)))
+        : await this.db
+            .select()
+            .from(promotions)
+            .where(inArray(promotions.id, promoIds));
 
-      fullPromos = prms.map((pr) => ({
-        ...pr,
-        discountValue: pr.discountValue.toString(),
-        minimumSubtotal: pr.minimumSubtotal.toString(),
-        maximumDiscount: pr.maximumDiscount ? pr.maximumDiscount.toString() : null,
-        maximumDeliverySubsidy: pr.maximumDeliverySubsidy
+      const promoById = new Map<string, any>();
+      for (const pr of prms) {
+        const discountValue = pr.discountValue.toString();
+        const minimumSubtotal = pr.minimumSubtotal.toString();
+        const maximumDiscount = pr.maximumDiscount ? pr.maximumDiscount.toString() : null;
+        const maximumDeliverySubsidy = pr.maximumDeliverySubsidy
           ? pr.maximumDeliverySubsidy.toString()
-          : null,
-      }));
+          : null;
+
+        if (publicMode) {
+          promoById.set(pr.id, {
+            id: pr.id,
+            name: pr.name,
+            description: pr.description,
+            code: pr.code,
+            discountType: pr.discountType,
+            discountValue,
+            minimumSubtotal,
+            maximumDiscount,
+            maximumDeliverySubsidy,
+            startsAt: pr.startsAt,
+            endsAt: pr.endsAt,
+            isActive: pr.isActive,
+            isStackable: pr.isStackable,
+          });
+        } else {
+          promoById.set(pr.id, {
+            ...pr,
+            discountValue,
+            minimumSubtotal,
+            maximumDiscount,
+            maximumDeliverySubsidy,
+          });
+        }
+      }
+      fullPromos = relPromos
+        .map((r) => promoById.get(r.promotionId))
+        .filter(Boolean);
     }
 
     return {
@@ -435,7 +490,7 @@ export class BannersService {
   /**
    * Membuat banner baru oleh admin
    */
-  async createBanner(dto: CreateBannerDto) {
+  async createBanner(dto: CreateBannerDto, adminUserId?: string) {
     const [existingSlug] = await this.db
       .select({ id: banners.id })
       .from(banners)
@@ -494,8 +549,12 @@ export class BannersService {
 
         return newBanner;
       });
-      await this.maybeBroadcastBanner(created, dto.sendNotification);
-      return created;
+      await this.maybeBroadcastBanner(created, dto.sendNotification, adminUserId);
+      return {
+        ...created,
+        productIds: uniqueProductIds,
+        promotionIds: uniquePromotionIds,
+      };
     } catch (err) {
       rethrowMappedPgError(err);
     }
@@ -504,52 +563,7 @@ export class BannersService {
   /**
    * Mengubah banner oleh admin
    */
-  async updateBanner(id: string, dto: UpdateBannerDto) {
-    const [existing] = await this.db
-      .select()
-      .from(banners)
-      .where(eq(banners.id, id))
-      .limit(1);
-
-    if (!existing) {
-      throw new NotFoundException(`Banner dengan ID '${id}' tidak ditemukan`);
-    }
-
-    if (dto.slug && dto.slug !== existing.slug) {
-      const [slugConflict] = await this.db
-        .select({ id: banners.id })
-        .from(banners)
-        .where(eq(banners.slug, dto.slug))
-        .limit(1);
-
-      if (slugConflict) {
-        throw new ConflictException(`Banner dengan slug '${dto.slug}' sudah ada`);
-      }
-    }
-
-    const effectiveStartsAt =
-      dto.startsAt !== undefined
-        ? dto.startsAt
-          ? new Date(dto.startsAt)
-          : null
-        : existing.startsAt;
-    const effectiveEndsAt =
-      dto.endsAt !== undefined
-        ? dto.endsAt
-          ? new Date(dto.endsAt)
-          : null
-        : existing.endsAt;
-
-    if (
-      effectiveStartsAt &&
-      effectiveEndsAt &&
-      effectiveEndsAt.getTime() < effectiveStartsAt.getTime()
-    ) {
-      throw new BadRequestException(
-        'Tanggal berakhir (endsAt) tidak boleh lebih awal dari tanggal mulai (startsAt)',
-      );
-    }
-
+  async updateBanner(id: string, dto: UpdateBannerDto, adminUserId?: string) {
     const uniqueProductIds =
       dto.productIds !== undefined ? Array.from(new Set(dto.productIds)) : undefined;
     const uniquePromotionIds =
@@ -557,7 +571,52 @@ export class BannersService {
     await this.assertRelationsExist(uniqueProductIds, uniquePromotionIds);
 
     try {
-      const updatedBanner = await this.db.transaction(async (tx) => {
+      const result = await this.db.transaction(async (tx) => {
+        const [existing] = await tx
+          .select()
+          .from(banners)
+          .where(eq(banners.id, id))
+          .for('update');
+
+        if (!existing) {
+          throw new NotFoundException(`Banner dengan ID '${id}' tidak ditemukan`);
+        }
+
+        if (dto.slug && dto.slug !== existing.slug) {
+          const [slugConflict] = await tx
+            .select({ id: banners.id })
+            .from(banners)
+            .where(eq(banners.slug, dto.slug))
+            .limit(1);
+
+          if (slugConflict) {
+            throw new ConflictException(`Banner dengan slug '${dto.slug}' sudah ada`);
+          }
+        }
+
+        const effectiveStartsAt =
+          dto.startsAt !== undefined
+            ? dto.startsAt
+              ? new Date(dto.startsAt)
+              : null
+            : existing.startsAt;
+        const effectiveEndsAt =
+          dto.endsAt !== undefined
+            ? dto.endsAt
+              ? new Date(dto.endsAt)
+              : null
+            : existing.endsAt;
+
+        if (
+          effectiveStartsAt &&
+          effectiveEndsAt &&
+          effectiveEndsAt.getTime() <= effectiveStartsAt.getTime()
+        ) {
+          throw new BadRequestException(
+            'Tanggal berakhir (endsAt) harus lebih akhir dari tanggal mulai (startsAt)',
+          );
+        }
+
         const updateData: Partial<typeof banners.$inferInsert> = {
           updatedAt: new Date(),
         };
@@ -587,6 +646,7 @@ export class BannersService {
           .where(eq(banners.id, id))
           .returning();
 
+        let finalProductIds: string[];
         if (uniqueProductIds !== undefined) {
           await tx.delete(bannerProducts).where(eq(bannerProducts.bannerId, id));
           if (uniqueProductIds.length > 0) {
@@ -598,8 +658,17 @@ export class BannersService {
               })),
             );
           }
+          finalProductIds = uniqueProductIds;
+        } else {
+          const existingProds = await tx
+            .select({ productId: bannerProducts.productId })
+            .from(bannerProducts)
+            .where(eq(bannerProducts.bannerId, id))
+            .orderBy(asc(bannerProducts.sortOrder));
+          finalProductIds = existingProds.map((r) => r.productId);
         }
 
+        let finalPromotionIds: string[];
         if (uniquePromotionIds !== undefined) {
           await tx.delete(bannerPromotions).where(eq(bannerPromotions.bannerId, id));
           if (uniquePromotionIds.length > 0) {
@@ -611,12 +680,24 @@ export class BannersService {
               })),
             );
           }
+          finalPromotionIds = uniquePromotionIds;
+        } else {
+          const existingPromos = await tx
+            .select({ promotionId: bannerPromotions.promotionId })
+            .from(bannerPromotions)
+            .where(eq(bannerPromotions.bannerId, id))
+            .orderBy(asc(bannerPromotions.sortOrder));
+          finalPromotionIds = existingPromos.map((r) => r.promotionId);
         }
 
-        return updated;
+        return {
+          ...updated,
+          productIds: finalProductIds,
+          promotionIds: finalPromotionIds,
+        };
       });
-      await this.maybeBroadcastBanner(updatedBanner, dto.sendNotification);
-      return updatedBanner;
+      await this.maybeBroadcastBanner(result, dto.sendNotification, adminUserId);
+      return result;
     } catch (err) {
       rethrowMappedPgError(err);
     }

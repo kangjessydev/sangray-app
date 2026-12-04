@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, lte, sql } from 'drizzle-orm';
 import { DRIZZLE_DB, DrizzleDb } from '../../database/database.module';
 import { orderItems, orders, products, promotions } from '../../database/schema';
 import { AnalyticsRange } from './analytics.dto';
@@ -151,9 +151,29 @@ export class AnalyticsService {
 
   async getOverview(range: AnalyticsRange, now = new Date()) {
     const window = buildAnalyticsPeriodWindow(range, now);
+    const periodWhere = and(
+      gte(orders.createdAt, window.periodStart),
+      lte(orders.createdAt, window.periodEnd),
+    );
+    const nonCancelledPeriodWhere = and(
+      periodWhere,
+      sql`lower(${orders.status}) <> 'cancelled'`,
+    );
+
+    const bucketExpr =
+      range === 'today'
+        ? sql<string>`to_char(${orders.createdAt} AT TIME ZONE 'Asia/Jakarta', 'HH24')`
+        : sql<string>`to_char(${orders.createdAt} AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM-DD')`;
+    const paymentCodeExpr = sql<string>`coalesce(nullif(trim(${orders.paymentMethodCodeSnapshot}), ''), 'other')`;
+    const fulfillmentExpr = sql<string>`case when ${orders.orderType} = 'pickup' then 'pickup' else 'delivery' end`;
+    const productNameExpr = sql<string>`coalesce(nullif(trim(${orderItems.productNameSnapshot}), ''), 'Menu')`;
 
     const [
-      currentOrders,
+      kpiRows,
+      seriesRows,
+      paymentRows,
+      fulfillmentRows,
+      topProductsRows,
       prevRevenueRow,
       availableMenuRow,
       activePromoRow,
@@ -161,21 +181,58 @@ export class AnalyticsService {
     ] = await Promise.all([
       this.db
         .select({
-          id: orders.id,
-          status: orders.status,
-          orderType: orders.orderType,
-          paymentMethodCodeSnapshot: orders.paymentMethodCodeSnapshot,
-          paymentMethodSnapshot: orders.paymentMethodSnapshot,
-          totalAmount: orders.totalAmount,
-          createdAt: orders.createdAt,
+          totalRevenue: sql<string>`coalesce(sum(${orders.totalAmount}) filter (where lower(${orders.status}) = 'completed'), 0)::text`,
+          totalOrders: sql<number>`count(*)::int`,
+          completedOrders: sql<number>`count(*) filter (where lower(${orders.status}) = 'completed')::int`,
+          activeOrders: sql<number>`count(*) filter (where lower(${orders.status}) not in ('completed', 'cancelled'))::int`,
+          cancelledOrders: sql<number>`count(*) filter (where lower(${orders.status}) = 'cancelled')::int`,
         })
         .from(orders)
-        .where(
-          and(
-            gte(orders.createdAt, window.periodStart),
-            lte(orders.createdAt, window.periodEnd),
-          ),
-        ),
+        .where(periodWhere),
+      this.db
+        .select({
+          bucket: bucketExpr,
+          orders: sql<number>`count(*)::int`,
+          revenue: sql<string>`coalesce(sum(${orders.totalAmount}) filter (where lower(${orders.status}) = 'completed'), 0)::text`,
+        })
+        .from(orders)
+        .where(nonCancelledPeriodWhere)
+        .groupBy(bucketExpr),
+      this.db
+        .select({
+          code: paymentCodeExpr,
+          snapshotName: sql<string | null>`max(${orders.paymentMethodSnapshot}->>'name')`,
+          orders: sql<number>`count(*)::int`,
+          revenue: sql<string>`coalesce(sum(${orders.totalAmount}) filter (where lower(${orders.status}) = 'completed'), 0)::text`,
+        })
+        .from(orders)
+        .where(nonCancelledPeriodWhere)
+        .groupBy(paymentCodeExpr)
+        .orderBy(desc(sql`count(*)`)),
+      this.db
+        .select({
+          orderType: fulfillmentExpr,
+          orders: sql<number>`count(*)::int`,
+          revenue: sql<string>`coalesce(sum(${orders.totalAmount}) filter (where lower(${orders.status}) = 'completed'), 0)::text`,
+        })
+        .from(orders)
+        .where(nonCancelledPeriodWhere)
+        .groupBy(fulfillmentExpr),
+      this.db
+        .select({
+          productName: productNameExpr,
+          qtySold: sql<number>`coalesce(sum(${orderItems.quantity}), 0)::int`,
+          revenue: sql<string>`coalesce(sum(${orderItems.subtotal}), 0)::text`,
+        })
+        .from(orderItems)
+        .innerJoin(orders, eq(orderItems.orderId, orders.id))
+        .where(and(periodWhere, eq(orders.status, 'completed')))
+        .groupBy(productNameExpr)
+        .orderBy(
+          desc(sql`coalesce(sum(${orderItems.quantity}), 0)`),
+          desc(sql`coalesce(sum(${orderItems.subtotal}), 0)`),
+        )
+        .limit(5),
       this.db
         .select({
           total: sql<string>`coalesce(sum(${orders.totalAmount}), 0)::text`,
@@ -212,109 +269,20 @@ export class AnalyticsService {
         .limit(8),
     ]);
 
-    let totalRevenue = 0n;
-    let completedOrders = 0;
-    let activeOrders = 0;
-    let cancelledOrders = 0;
-    const completedOrderIds: string[] = [];
+    const kpiRow = kpiRows[0];
+    const totalRevenue = BigInt(kpiRow?.totalRevenue ?? '0');
+    const totalOrders = kpiRow?.totalOrders ?? 0;
+    const completedOrders = kpiRow?.completedOrders ?? 0;
+    const activeOrders = kpiRow?.activeOrders ?? 0;
+    const cancelledOrders = kpiRow?.cancelledOrders ?? 0;
 
     const seriesMap = new Map<string, { revenue: bigint; orders: number }>();
-    for (const b of window.buckets) {
-      seriesMap.set(b.key, { revenue: 0n, orders: 0 });
+    for (const row of seriesRows) {
+      seriesMap.set(row.bucket, {
+        orders: row.orders,
+        revenue: BigInt(row.revenue ?? '0'),
+      });
     }
-
-    const paymentMap = new Map<string, BreakdownItem>();
-    const fulfillmentMap = new Map<string, BreakdownItem>([
-      ['delivery', { code: 'delivery', label: 'Delivery', orders: 0, revenue: 0n }],
-      ['pickup', { code: 'pickup', label: 'Pickup', orders: 0, revenue: 0n }],
-    ]);
-
-    for (const ord of currentOrders) {
-      const status = (ord.status || '').toLowerCase();
-      if (status === 'completed') {
-        completedOrders += 1;
-        totalRevenue += ord.totalAmount;
-        completedOrderIds.push(ord.id);
-      } else if (status === 'cancelled') {
-        cancelledOrders += 1;
-      } else {
-        activeOrders += 1;
-      }
-
-      if (status !== 'cancelled') {
-        const bucketKey =
-          range === 'today'
-            ? formatWibHourKey(ord.createdAt)
-            : formatWibDateKey(ord.createdAt);
-        const bucketEntry = seriesMap.get(bucketKey);
-        if (bucketEntry) {
-          bucketEntry.orders += 1;
-          if (status === 'completed') {
-            bucketEntry.revenue += ord.totalAmount;
-          }
-        }
-
-        const payCode = ord.paymentMethodCodeSnapshot || 'other';
-        const existingPay = paymentMap.get(payCode);
-        if (existingPay) {
-          existingPay.orders += 1;
-          if (status === 'completed') existingPay.revenue += ord.totalAmount;
-        } else {
-          paymentMap.set(payCode, {
-            code: payCode,
-            label: resolvePaymentLabel(payCode, ord.paymentMethodSnapshot),
-            orders: 1,
-            revenue: status === 'completed' ? ord.totalAmount : 0n,
-          });
-        }
-
-        const fulKey = ord.orderType === 'pickup' ? 'pickup' : 'delivery';
-        const fulEntry = fulfillmentMap.get(fulKey);
-        if (fulEntry) {
-          fulEntry.orders += 1;
-          if (status === 'completed') fulEntry.revenue += ord.totalAmount;
-        }
-      }
-    }
-
-    let topProducts: TopProductItem[] = [];
-    if (completedOrderIds.length > 0) {
-      const items = await this.db
-        .select({
-          productName: orderItems.productNameSnapshot,
-          quantity: orderItems.quantity,
-          subtotal: orderItems.subtotal,
-        })
-        .from(orderItems)
-        .where(inArray(orderItems.orderId, completedOrderIds));
-
-      const prodMap = new Map<string, TopProductItem>();
-      for (const item of items) {
-        const key = item.productName.trim() || 'Menu';
-        const existing = prodMap.get(key);
-        if (existing) {
-          existing.qtySold += item.quantity;
-          existing.revenue += item.subtotal;
-        } else {
-          prodMap.set(key, {
-            productName: key,
-            qtySold: item.quantity,
-            revenue: item.subtotal,
-          });
-        }
-      }
-
-      topProducts = Array.from(prodMap.values())
-        .sort((a, b) => {
-          if (b.qtySold !== a.qtySold) return b.qtySold - a.qtySold;
-          return b.revenue > a.revenue ? 1 : b.revenue < a.revenue ? -1 : 0;
-        })
-        .slice(0, 5);
-    }
-
-    const previousRevenue = BigInt(prevRevenueRow[0]?.total ?? '0');
-    const averageOrderValue =
-      completedOrders > 0 ? totalRevenue / BigInt(completedOrders) : 0n;
 
     const revenueSeries: RevenueSeriesPoint[] = window.buckets.map((b) => {
       const entry = seriesMap.get(b.key) ?? { revenue: 0n, orders: 0 };
@@ -326,11 +294,40 @@ export class AnalyticsService {
       };
     });
 
-    const paymentBreakdown = Array.from(paymentMap.values()).sort(
-      (a, b) => b.orders - a.orders,
-    );
+    const paymentBreakdown: BreakdownItem[] = paymentRows
+      .map((row) => ({
+        code: row.code,
+        label: resolvePaymentLabel(
+          row.code,
+          row.snapshotName ? { name: row.snapshotName } : null,
+        ),
+        orders: row.orders,
+        revenue: BigInt(row.revenue ?? '0'),
+      }))
+      .sort((a, b) => b.orders - a.orders);
 
-    const fulfillmentBreakdown = Array.from(fulfillmentMap.values());
+    const fulfillmentMap = new Map<string, BreakdownItem>([
+      ['delivery', { code: 'delivery', label: 'Delivery', orders: 0, revenue: 0n }],
+      ['pickup', { code: 'pickup', label: 'Pickup', orders: 0, revenue: 0n }],
+    ]);
+    for (const row of fulfillmentRows) {
+      const key = row.orderType === 'pickup' ? 'pickup' : 'delivery';
+      const entry = fulfillmentMap.get(key);
+      if (entry) {
+        entry.orders += row.orders;
+        entry.revenue += BigInt(row.revenue ?? '0');
+      }
+    }
+
+    const topProducts: TopProductItem[] = topProductsRows.slice(0, 5).map((row) => ({
+      productName: row.productName,
+      qtySold: row.qtySold,
+      revenue: BigInt(row.revenue ?? '0'),
+    }));
+
+    const previousRevenue = BigInt(prevRevenueRow[0]?.total ?? '0');
+    const averageOrderValue =
+      completedOrders > 0 ? totalRevenue / BigInt(completedOrders) : 0n;
 
     return {
       range,
@@ -340,7 +337,7 @@ export class AnalyticsService {
         totalRevenue,
         previousRevenue,
         revenueGrowthPct: computeGrowthPct(totalRevenue, previousRevenue),
-        totalOrders: currentOrders.length,
+        totalOrders,
         completedOrders,
         activeOrders,
         cancelledOrders,
@@ -350,7 +347,7 @@ export class AnalyticsService {
       },
       revenueSeries,
       paymentBreakdown,
-      fulfillmentBreakdown,
+      fulfillmentBreakdown: Array.from(fulfillmentMap.values()),
       topProducts,
       recentOrders: recentOrdersRaw,
     };

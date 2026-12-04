@@ -58,10 +58,16 @@ export interface CreateAdminBroadcastResponse {
   notification: ServerNotificationItem;
   push: {
     enabled: boolean;
+    queued?: boolean;
     attempted: number;
     sent: number;
     deactivated: number;
   };
+}
+
+export interface UpdateAdminBroadcastPayload {
+  isPinned?: boolean;
+  expiresAt?: string | null;
 }
 
 // --- Guest Public Endpoints ---
@@ -148,6 +154,24 @@ export function createAdminBroadcastApi(
   return request<CreateAdminBroadcastResponse>('/admin/notifications/broadcast', {
     method: 'POST',
     body: JSON.stringify(payload),
+  });
+}
+
+export function updateAdminBroadcastApi(
+  id: string,
+  payload: UpdateAdminBroadcastPayload,
+): Promise<ServerNotificationItem> {
+  return request<ServerNotificationItem>(`/admin/notifications/broadcasts/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteAdminBroadcastApi(
+  id: string,
+): Promise<{ deleted: boolean; id: string }> {
+  return request<{ deleted: boolean; id: string }>(`/admin/notifications/broadcasts/${id}`, {
+    method: 'DELETE',
   });
 }
 

@@ -10,7 +10,7 @@ const updatedAt = () => timestamp('updated_at', { withTimezone: true }).defaultN
 
 export const adminUsers = pgTable('admin_users', {
   id: id(), email: varchar('email', { length: 254 }).notNull(), passwordHash: text('password_hash').notNull(),
-  fullName: varchar('full_name', { length: 120 }).notNull(), role: varchar('role', { length: 30 }).notNull().default('staff'),
+  fullName: varchar('full_name', { length: 120 }).notNull(), role: varchar('role', { length: 30 }).notNull().default('courier'),
   isActive: boolean('is_active').notNull().default(true), tokenVersion: integer('token_version').notNull().default(0),
   failedLoginAttempts: integer('failed_login_attempts').notNull().default(0),
   lockedUntil: timestamp('locked_until', { withTimezone: true }),
@@ -19,7 +19,7 @@ export const adminUsers = pgTable('admin_users', {
   createdAt: createdAt(), updatedAt: updatedAt(),
 }, (t) => [
   uniqueIndex('admin_users_email_uq').on(sql`lower(${t.email})`),
-  check('admin_users_role_ck', sql`${t.role} in ('owner','manager','staff','courier')`),
+  check('admin_users_role_ck', sql`${t.role} in ('owner','courier')`),
   check('admin_users_security_ck', sql`${t.tokenVersion} >= 0 and ${t.failedLoginAttempts} >= 0 and char_length(trim(${t.passwordHash})) > 0`),
 ]);
 

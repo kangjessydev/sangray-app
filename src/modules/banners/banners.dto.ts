@@ -2,8 +2,19 @@ import { z } from 'zod';
 import { isValidSafeImageUrl } from '../operations/operations.dto';
 
 const slugRegex = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const MAX_PG_INT = 2_147_483_647;
+export const MIN_PG_INT = -2_147_483_648;
 export const MAX_BANNER_IMAGE_URL_LENGTH = 3_000_000;
 export const MAX_BANNER_CONTENT_LENGTH = 20_000;
+
+export const bannerSlugParamSchema = z
+  .string()
+  .trim()
+  .min(2, { message: 'Slug minimal 2 karakter' })
+  .max(160, { message: 'Slug maksimal 160 karakter' })
+  .regex(slugRegex, {
+    message: 'Slug harus berupa huruf kecil, angka, dan tanda hubung (-) tanpa spasi',
+  });
 
 /**
  * Validasi path internal yang aman untuk targetPath banner:
@@ -71,10 +82,10 @@ export const createBannerSchema = z
       .transform((v) => (v && v.length > 0 ? v : null)),
     promoCode: z.string().trim().max(60).optional().nullable(),
     ctaText: z.string().trim().max(50).default('Lihat Promo'),
-    sortOrder: z.coerce.number().int().default(0),
+    sortOrder: z.coerce.number().int().min(MIN_PG_INT).max(MAX_PG_INT).default(0),
     isActive: z.boolean().default(true),
-    startsAt: z.string().datetime().optional().nullable(),
-    endsAt: z.string().datetime().optional().nullable(),
+    startsAt: z.string().datetime({ offset: true }).optional().nullable(),
+    endsAt: z.string().datetime({ offset: true }).optional().nullable(),
     productIds: z.array(z.string().uuid()).max(100).default([]),
     promotionIds: z.array(z.string().uuid()).max(100).default([]),
     sendNotification: z.boolean().optional(),
@@ -82,11 +93,11 @@ export const createBannerSchema = z
   .strict()
   .superRefine((data, ctx) => {
     if (data.startsAt && data.endsAt) {
-      if (new Date(data.endsAt).getTime() < new Date(data.startsAt).getTime()) {
+      if (new Date(data.endsAt).getTime() <= new Date(data.startsAt).getTime()) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ['endsAt'],
-          message: 'Tanggal berakhir (endsAt) tidak boleh lebih awal dari tanggal mulai (startsAt)',
+          message: 'Tanggal berakhir (endsAt) harus lebih akhir dari tanggal mulai (startsAt)',
         });
       }
     }
@@ -127,10 +138,10 @@ export const updateBannerSchema = z
       .transform((v) => (v === undefined ? undefined : v && v.length > 0 ? v : null)),
     promoCode: z.string().trim().max(60).optional().nullable(),
     ctaText: z.string().trim().max(50).optional(),
-    sortOrder: z.coerce.number().int().optional(),
+    sortOrder: z.coerce.number().int().min(MIN_PG_INT).max(MAX_PG_INT).optional(),
     isActive: z.boolean().optional(),
-    startsAt: z.string().datetime().optional().nullable(),
-    endsAt: z.string().datetime().optional().nullable(),
+    startsAt: z.string().datetime({ offset: true }).optional().nullable(),
+    endsAt: z.string().datetime({ offset: true }).optional().nullable(),
     productIds: z.array(z.string().uuid()).max(100).optional(),
     promotionIds: z.array(z.string().uuid()).max(100).optional(),
     sendNotification: z.boolean().optional(),
@@ -138,11 +149,11 @@ export const updateBannerSchema = z
   .strict()
   .superRefine((data, ctx) => {
     if (data.startsAt && data.endsAt) {
-      if (new Date(data.endsAt).getTime() < new Date(data.startsAt).getTime()) {
+      if (new Date(data.endsAt).getTime() <= new Date(data.startsAt).getTime()) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ['endsAt'],
-          message: 'Tanggal berakhir (endsAt) tidak boleh lebih awal dari tanggal mulai (startsAt)',
+          message: 'Tanggal berakhir (endsAt) harus lebih akhir dari tanggal mulai (startsAt)',
         });
       }
     }

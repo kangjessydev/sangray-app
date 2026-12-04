@@ -39,7 +39,7 @@ export function extractIndonesianLocalPhone(raw: string): string {
     local = local.slice(2);
   }
   local = local.replace(/^0+/, '');
-  return local.slice(0, 15);
+  return local.slice(0, 14);
 }
 
 export function normalizeIndonesianWhatsapp(raw: string): string {
@@ -49,7 +49,7 @@ export function normalizeIndonesianWhatsapp(raw: string): string {
 
 export function isValidIndonesianWhatsapp(raw: string): boolean {
   const normalized = normalizeIndonesianWhatsapp(raw);
-  return /^\+62[0-9]{8,15}$/.test(normalized);
+  return /^\+62[1-9][0-9]{7,13}$/.test(normalized);
 }
 
 export function sanitizeAddressNote(raw: string): string {

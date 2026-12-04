@@ -234,6 +234,7 @@ async function handleImageFileChange(event: Event) {
         :value="name"
         @input="emit('update:name', ($event.target as HTMLInputElement).value)"
         type="text"
+        maxlength="150"
         required
         placeholder="Contoh: Kopi Susu Aren Sangray"
         class="w-full h-11 px-3.5 rounded-2xl border border-gray-200 bg-[#F7FAF8] text-xs font-semibold text-gray-900 placeholder:text-gray-400 focus:outline-none focus:bg-white focus:border-[#0F3822] focus:ring-2 focus:ring-[#0F3822]/15"
@@ -260,6 +261,7 @@ async function handleImageFileChange(event: Event) {
         :value="slug"
         @input="emit('update:slug', ($event.target as HTMLInputElement).value)"
         type="text"
+        maxlength="180"
         :readonly="!isSlugManual"
         placeholder="kopi-susu-aren-sangray"
         class="w-full h-11 px-3.5 rounded-2xl border border-gray-200 text-xs font-semibold font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
@@ -335,6 +337,7 @@ async function handleImageFileChange(event: Event) {
         :value="nutritionNote"
         @input="emit('update:nutritionNote', ($event.target as HTMLInputElement).value)"
         type="text"
+        maxlength="1000"
         placeholder="185 kkal • 100% Gula Aren Murni"
         class="w-full h-11 px-3.5 rounded-2xl border border-gray-200 bg-[#F7FAF8] text-xs font-semibold text-gray-900 placeholder:text-gray-400 placeholder:font-normal focus:outline-none focus:bg-white focus:border-[#0F3822] focus:ring-2 focus:ring-[#0F3822]/15"
       />
@@ -392,6 +395,7 @@ async function handleImageFileChange(event: Event) {
         :value="description"
         @input="emit('update:description', ($event.target as HTMLTextAreaElement).value)"
         rows="4"
+        maxlength="2000"
         placeholder="Ceritakan cita rasa, biji kopi, atau bahan utama menu ini..."
         class="w-full p-3.5 rounded-2xl border border-gray-200 bg-[#F7FAF8] text-xs font-semibold text-gray-900 placeholder:text-gray-400 placeholder:font-normal leading-relaxed focus:outline-none focus:bg-white focus:border-[#0F3822] focus:ring-2 focus:ring-[#0F3822]/15"
       />

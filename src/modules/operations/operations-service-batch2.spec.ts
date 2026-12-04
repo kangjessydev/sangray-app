@@ -426,13 +426,19 @@ describe('Batch 2A-2 Adversarial & Hardening — operations.module.ts', () => {
         'updatePickupRules',
       ];
 
+      const classRoles = reflector.get<string[]>(ROLES_METADATA_KEY, AdminOperationsController);
+      assert.deepEqual(classRoles, ['owner'], 'AdminOperationsController harus membatasi akses hanya ke owner');
+
       for (const method of mutationHandlers) {
-        const roles = reflector.get<string[]>(ROLES_METADATA_KEY, AdminOperationsController.prototype[method]);
-        assert.ok(Array.isArray(roles), `${String(method)} harus memiliki metadata @Roles`);
+        const methodRoles = reflector.get<string[]>(
+          ROLES_METADATA_KEY,
+          AdminOperationsController.prototype[method],
+        );
+        const effective = methodRoles ?? classRoles;
         assert.deepEqual(
-          [...roles].sort(),
-          ['manager', 'owner'],
-          `${String(method)} harus membatasi akses hanya ke owner & manager`,
+          effective,
+          ['owner'],
+          `${String(method)} harus membatasi akses hanya ke owner`,
         );
       }
 
@@ -446,9 +452,8 @@ describe('Batch 2A-2 Adversarial & Hardening — operations.module.ts', () => {
           ROLES_METADATA_KEY,
           AdminOperationsController.prototype[method],
         );
-        const classRoles = reflector.get<string[]>(ROLES_METADATA_KEY, AdminOperationsController);
         const effective = methodRoles ?? classRoles;
-        assert.ok(effective.includes('staff'), `${String(method)} harus tetap dapat dibaca oleh staff`);
+        assert.deepEqual(effective, ['owner'], `${String(method)} harus hanya dapat diakses oleh owner`);
       }
     });
 
@@ -499,6 +504,35 @@ describe('Batch 2A-2 Adversarial & Hardening — operations.module.ts', () => {
       assert.equal('__extraSecretKey' in adminSettings.storeOperations, false);
       assert.equal(adminSettings.paymentSettings.qrisImageUrl, 'https://cdn.example.com/secret-qris.png');
       assert.equal(adminSettings.paymentSettings.bankAccountNumber, '1234567890');
+    });
+  });
+
+  describe('8. [G4-T02] toggleEmergencyClose mempertahankan weeklySchedule & business_hours', () => {
+    it('tetap mempertahankan jadwal Jumat 08:00-22:00 setelah toggle tutup dan buka kembali', async () => {
+      const storeOps = buildStoreOps();
+      storeOps.weeklySchedule = storeOps.weeklySchedule.map((d) =>
+        d.day === 5 ? { ...d, isOpen: true, openTime: '08:00', closeTime: '22:00' } : d,
+      );
+      const { db, state } = createFakeDb({
+        appSettings: [{ key: 'store_operations', value: storeOps }],
+        businessHours: [
+          { dayOfWeek: 5, isOpen: true, openTime: '08:00', closeTime: '22:00', closesNextDay: false },
+        ],
+      });
+      const service = new OperationsService(db);
+
+      await service.toggleEmergencyClose({ isClosed: true, reason: 'Listrik padam' });
+      await service.toggleEmergencyClose({ isClosed: false });
+
+      const afterStoreOps = state.appSettings.find((r) => r.key === 'store_operations')?.value;
+      const fridaySchedule = afterStoreOps?.weeklySchedule?.find((d: any) => d.day === 5);
+      const fridayHours = state.businessHours.find((h) => h.dayOfWeek === 5);
+
+      assert.equal(afterStoreOps?.isOpen, true);
+      assert.equal(fridaySchedule?.openTime, '08:00');
+      assert.equal(fridaySchedule?.closeTime, '22:00');
+      assert.equal(fridayHours?.openTime, '08:00');
+      assert.equal(fridayHours?.closeTime, '22:00');
     });
   });
 });

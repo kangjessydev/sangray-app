@@ -37,6 +37,12 @@ export function escapeIlikePattern(input: string): string {
   return input.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
+export function deriveIsBestSeller(badge: string | null | undefined): boolean {
+  if (!badge) return false;
+  const normalized = badge.trim().toLowerCase();
+  return normalized.includes('best seller') || normalized.includes('terlaris');
+}
+
 export function resolveVisibleVariantIds(
   rawIds: string[] | null | undefined,
   variantLookup: Map<string, string>,
@@ -67,10 +73,25 @@ export class CatalogRepository {
   constructor(@Inject(DRIZZLE_DB) private readonly db: DrizzleDb) {}
 
   async listCategories(onlyActive = false) {
+    if (onlyActive) {
+      return this.db
+        .select({
+          id: categories.id,
+          name: categories.name,
+          slug: categories.slug,
+          description: categories.description,
+          imagePath: categories.imagePath,
+          sortOrder: categories.sortOrder,
+          isActive: categories.isActive,
+        })
+        .from(categories)
+        .where(eq(categories.isActive, true))
+        .orderBy(asc(categories.sortOrder), asc(categories.name));
+    }
+
     return this.db
       .select()
       .from(categories)
-      .where(onlyActive ? eq(categories.isActive, true) : undefined)
       .orderBy(asc(categories.sortOrder), asc(categories.name));
   }
 
@@ -100,7 +121,11 @@ export class CatalogRepository {
 
   async deleteCategory(id: string) {
     return this.db.transaction(async (tx) => {
-      const [existing] = await tx.select().from(categories).where(eq(categories.id, id));
+      const [existing] = await tx
+        .select()
+        .from(categories)
+        .where(eq(categories.id, id))
+        .for('update');
       if (!existing) return null;
 
       const [{ productCount }] = await tx
@@ -195,18 +220,36 @@ export class CatalogRepository {
       filters.push(or(isNull(products.categoryId), eq(categories.isActive, true))!);
     }
 
-    const row = publicMode
-      ? (
-          await this.db
-            .select({ product: products })
-            .from(products)
-            .leftJoin(categories, eq(products.categoryId, categories.id))
-            .where(and(...filters))
-        )[0]?.product
-      : (await this.db.select().from(products).where(and(...filters)))[0];
+    if (publicMode) {
+      const joinedRows = await this.db
+        .select({
+          product: products,
+          category: {
+            id: categories.id,
+            name: categories.name,
+            slug: categories.slug,
+          },
+        })
+        .from(products)
+        .leftJoin(categories, eq(products.categoryId, categories.id))
+        .where(and(...filters));
 
+      const first = joinedRows[0];
+      if (!first?.product) return null;
+      const [hydrated] = await this.hydrateProducts([first.product], true);
+      const category = first.category?.id
+        ? {
+            id: first.category.id,
+            name: first.category.name ?? '',
+            slug: first.category.slug ?? '',
+          }
+        : null;
+      return { ...hydrated, category };
+    }
+
+    const row = (await this.db.select().from(products).where(and(...filters)))[0];
     if (!row) return null;
-    const [hydrated] = await this.hydrateProducts([row], publicMode);
+    const [hydrated] = await this.hydrateProducts([row], false);
     return hydrated;
   }
 
@@ -253,8 +296,23 @@ export class CatalogRepository {
 
     const optionsByGroup = new Map<string, (typeof productAddonOptions.$inferSelect)[]>();
     for (const opt of options) {
+      const mappedOpt = publicMode
+        ? ({
+            id: opt.id,
+            groupId: opt.groupId,
+            name: opt.name,
+            price: opt.price,
+            description: opt.description,
+            badge: opt.badge,
+            icon: opt.icon,
+            isAvailable: opt.isAvailable,
+            sortOrder: opt.sortOrder,
+            createdAt: opt.createdAt,
+            updatedAt: opt.updatedAt,
+          } as typeof productAddonOptions.$inferSelect)
+        : opt;
       const list = optionsByGroup.get(opt.groupId) ?? [];
-      list.push(opt);
+      list.push(mappedOpt);
       optionsByGroup.set(opt.groupId, list);
     }
 
@@ -264,22 +322,83 @@ export class CatalogRepository {
     >();
     for (const grp of groups) {
       const list = groupsByProduct.get(grp.productId) ?? [];
-      list.push({ ...grp, options: optionsByGroup.get(grp.id) ?? [] });
+      if (publicMode) {
+        list.push({
+          id: grp.id,
+          productId: grp.productId,
+          name: grp.name,
+          minSelections: grp.minSelections,
+          maxSelections: grp.maxSelections,
+          displayType: grp.displayType,
+          visibleVariantIds: grp.visibleVariantIds,
+          sortOrder: grp.sortOrder,
+          isActive: grp.isActive,
+          createdAt: grp.createdAt,
+          updatedAt: grp.updatedAt,
+          options: optionsByGroup.get(grp.id) ?? [],
+        });
+      } else {
+        list.push({ ...grp, options: optionsByGroup.get(grp.id) ?? [] });
+      }
       groupsByProduct.set(grp.productId, list);
     }
 
     const variantsByProduct = new Map<string, (typeof productVariants.$inferSelect)[]>();
     for (const v of variants) {
+      const mappedVar = publicMode
+        ? ({
+            id: v.id,
+            productId: v.productId,
+            name: v.name,
+            priceAdjustment: v.priceAdjustment,
+            icon: v.icon,
+            isAvailable: v.isAvailable,
+            createdAt: v.createdAt,
+            updatedAt: v.updatedAt,
+          } as typeof productVariants.$inferSelect)
+        : v;
       const list = variantsByProduct.get(v.productId) ?? [];
-      list.push(v);
+      list.push(mappedVar);
       variantsByProduct.set(v.productId, list);
     }
 
-    return productRows.map((p) => ({
-      ...p,
-      variants: variantsByProduct.get(p.id) ?? [],
-      addonGroups: groupsByProduct.get(p.id) ?? [],
-    }));
+    return productRows.map((p) => {
+      const isBestSeller = deriveIsBestSeller(p.badge);
+      if (publicMode) {
+        return {
+          id: p.id,
+          categoryId: p.categoryId,
+          poBatchId: p.poBatchId,
+          name: p.name,
+          slug: p.slug,
+          description: p.description,
+          imagePath: p.imagePath,
+          price: p.price,
+          originalPrice: p.originalPrice,
+          badge: p.badge,
+          tag: p.tag,
+          prepTime: p.prepTime,
+          nutritionNote: p.nutritionNote,
+          isAvailable: p.isAvailable,
+          isActive: p.isActive,
+          isPreorder: p.isPreorder,
+          preorderLeadDays: p.preorderLeadDays,
+          preorderNote: p.preorderNote,
+          isBestSeller,
+          sortOrder: p.sortOrder,
+          createdAt: p.createdAt,
+          updatedAt: p.updatedAt,
+          variants: variantsByProduct.get(p.id) ?? [],
+          addonGroups: groupsByProduct.get(p.id) ?? [],
+        };
+      }
+      return {
+        ...p,
+        isBestSeller,
+        variants: variantsByProduct.get(p.id) ?? [],
+        addonGroups: groupsByProduct.get(p.id) ?? [],
+      };
+    });
   }
 
   async createProductWithRelations(dto: CreateProductDto) {
@@ -347,20 +466,64 @@ export class CatalogRepository {
   }
 
   async updateProduct(id: string, dto: UpdateProductDto) {
-    const [row] = await this.db
-      .update(products)
-      .set({ ...dto, updatedAt: new Date() })
-      .where(eq(products.id, id))
-      .returning();
-    return row ? this.findProductById(row.id) : null;
+    const updatedId = await this.db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(products)
+        .where(eq(products.id, id))
+        .for('update');
+      if (!existing) return null;
+
+      const nextPrice = dto.price ?? existing.price;
+      const nextOriginalPrice =
+        dto.originalPrice !== undefined ? dto.originalPrice : existing.originalPrice;
+      const origErr = validateOriginalPriceRule(nextPrice, nextOriginalPrice);
+      if (origErr) {
+        throw new BadRequestException(origErr);
+      }
+
+      if (dto.price !== undefined) {
+        const existingVariants = await tx
+          .select()
+          .from(productVariants)
+          .where(eq(productVariants.productId, id));
+        for (const v of existingVariants) {
+          const varErr = validateVariantEffectivePrice(dto.price, v.name, v.priceAdjustment);
+          if (varErr) {
+            throw new BadRequestException(varErr);
+          }
+        }
+      }
+
+      const patchPayload: UpdateProductDto & { poBatchId?: string | null } = { ...dto };
+      if (dto.isPreorder === false && dto.poBatchId === undefined) {
+        patchPayload.poBatchId = null;
+      }
+
+      await tx
+        .update(products)
+        .set({ ...patchPayload, updatedAt: new Date() })
+        .where(eq(products.id, id));
+      return id;
+    });
+
+    return updatedId ? this.findProductById(updatedId) : null;
   }
 
   async atomicUpdateProduct(id: string, dto: AtomicUpdateProductDto) {
     const updatedProductId = await this.db.transaction(async (tx) => {
-      const [existing] = await tx.select().from(products).where(eq(products.id, id));
+      const [existing] = await tx
+        .select()
+        .from(products)
+        .where(eq(products.id, id))
+        .for('update');
       if (!existing) return null;
 
-      const { variants: inputVariants, addonGroups: inputAddonGroups, ...productUpdates } = dto;
+      const { variants: inputVariants, addonGroups: inputAddonGroups, ...rawUpdates } = dto;
+      const productUpdates: typeof rawUpdates & { poBatchId?: string | null } = { ...rawUpdates };
+      if (productUpdates.isPreorder === false && productUpdates.poBatchId === undefined) {
+        productUpdates.poBatchId = null;
+      }
       const nextPrice = productUpdates.price ?? existing.price;
       const nextOriginalPrice =
         productUpdates.originalPrice !== undefined
@@ -406,16 +569,26 @@ export class CatalogRepository {
           }
         }
 
-        // 1. Hapus varian yang dibuang
+        // 1. Hapus varian yang dibuang (tolak jika masih direferensikan order_items)
         for (const ev of existingVariants) {
           if (!keptVariantIds.has(ev.id)) {
             deletedVariantIds.add(ev.id);
           }
         }
         if (deletedVariantIds.size > 0) {
+          const deletedIdList = Array.from(deletedVariantIds);
+          const [{ refCount }] = await tx
+            .select({ refCount: sql<number>`count(*)::int` })
+            .from(orderItems)
+            .where(inArray(orderItems.variantId, deletedIdList));
+          if (refCount > 0) {
+            throw new ConflictException(
+              'Varian yang sedang dipakai pada riwayat pesanan tidak dapat dihapus. Nonaktifkan ketersediaan varian (isAvailable: false) sebagai gantinya.',
+            );
+          }
           await tx
             .delete(productVariants)
-            .where(inArray(productVariants.id, Array.from(deletedVariantIds)));
+            .where(inArray(productVariants.id, deletedIdList));
         }
 
         // 2. Phase A: Rename sementara varian yang dipertahankan jika namanya berubah
@@ -649,7 +822,11 @@ export class CatalogRepository {
 
   async deleteOrArchiveProduct(id: string) {
     const result = await this.db.transaction(async (tx) => {
-      const [existing] = await tx.select().from(products).where(eq(products.id, id));
+      const [existing] = await tx
+        .select()
+        .from(products)
+        .where(eq(products.id, id))
+        .for('update');
       if (!existing) return null;
 
       const [{ refCount }] = await tx
@@ -693,22 +870,83 @@ export class CatalogRepository {
   }
 
   async createVariant(productId: string, dto: CreateVariantDto) {
-    const { clientKey: _ck, ...data } = dto;
-    const [row] = await this.db.insert(productVariants).values({ ...data, productId }).returning();
-    return row;
+    return this.db.transaction(async (tx) => {
+      const [product] = await tx
+        .select()
+        .from(products)
+        .where(eq(products.id, productId))
+        .for('update');
+      if (!product) {
+        throw new NotFoundException(`Produk '${productId}' tidak ditemukan`);
+      }
+
+      const priceErr = validateVariantEffectivePrice(product.price, dto.name, dto.priceAdjustment);
+      if (priceErr) {
+        throw new BadRequestException(priceErr);
+      }
+
+      const { clientKey: _ck, ...data } = dto;
+      const [row] = await tx.insert(productVariants).values({ ...data, productId }).returning();
+      return row;
+    });
   }
 
   async updateVariant(id: string, dto: UpdateVariantDto) {
-    const [row] = await this.db
-      .update(productVariants)
-      .set({ ...dto, updatedAt: new Date() })
-      .where(eq(productVariants.id, id))
-      .returning();
-    return row ?? null;
+    return this.db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(productVariants)
+        .where(eq(productVariants.id, id));
+      if (!existing) return null;
+
+      const [product] = await tx
+        .select()
+        .from(products)
+        .where(eq(products.id, existing.productId))
+        .for('update');
+      if (!product) {
+        throw new NotFoundException(`Produk '${existing.productId}' tidak ditemukan`);
+      }
+
+      if (dto.priceAdjustment !== undefined) {
+        const priceErr = validateVariantEffectivePrice(
+          product.price,
+          dto.name ?? existing.name,
+          dto.priceAdjustment,
+        );
+        if (priceErr) {
+          throw new BadRequestException(priceErr);
+        }
+      }
+
+      const [row] = await tx
+        .update(productVariants)
+        .set({ ...dto, updatedAt: new Date() })
+        .where(eq(productVariants.id, id))
+        .returning();
+      return row ?? null;
+    });
   }
 
   async deleteVariant(id: string) {
     return this.db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(productVariants)
+        .where(eq(productVariants.id, id))
+        .for('update');
+      if (!existing) return null;
+
+      const [{ refCount }] = await tx
+        .select({ refCount: sql<number>`count(*)::int` })
+        .from(orderItems)
+        .where(eq(orderItems.variantId, id));
+      if (refCount > 0) {
+        throw new ConflictException(
+          `Varian '${existing.name}' tidak dapat dihapus karena masih direferensikan oleh ${refCount} item pesanan. Nonaktifkan varian (isAvailable: false) sebagai gantinya.`,
+        );
+      }
+
       const [deleted] = await tx
         .delete(productVariants)
         .where(eq(productVariants.id, id))
@@ -775,12 +1013,65 @@ export class CatalogRepository {
   }
 
   async updateAddonGroup(id: string, dto: UpdateAddonGroupDto) {
-    const [row] = await this.db
-      .update(productAddonGroups)
-      .set({ ...dto, updatedAt: new Date() })
-      .where(eq(productAddonGroups.id, id))
-      .returning();
-    return row ?? null;
+    return this.db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(productAddonGroups)
+        .where(eq(productAddonGroups.id, id))
+        .for('update');
+      if (!existing) return null;
+
+      const nextMin = dto.minSelections ?? existing.minSelections;
+      const nextMax = dto.maxSelections ?? existing.maxSelections;
+      const nextDisplayType = dto.displayType ?? existing.displayType;
+
+      if (nextMax < nextMin) {
+        throw new BadRequestException('maxSelections harus >= minSelections');
+      }
+      if ((nextDisplayType === 'radio' || nextDisplayType === 'tab') && nextMax > 1) {
+        throw new BadRequestException(
+          `Grup addon dengan tampilan '${nextDisplayType}' hanya boleh memiliki maxSelections = 1`,
+        );
+      }
+      if (nextMin > 0) {
+        const [{ count: optionCount }] = await tx
+          .select({ count: sql<number>`count(*)::int` })
+          .from(productAddonOptions)
+          .where(eq(productAddonOptions.groupId, id));
+        if (optionCount < nextMin) {
+          throw new BadRequestException(
+            `Grup addon '${existing.name}' hanya memiliki ${optionCount} opsi, tidak cukup untuk minSelections = ${nextMin}`,
+          );
+        }
+      }
+
+      let nextDto: UpdateAddonGroupDto = dto;
+      if (dto.visibleVariantIds !== undefined) {
+        const variants = await tx
+          .select()
+          .from(productVariants)
+          .where(eq(productVariants.productId, existing.productId))
+          .orderBy(asc(productVariants.name));
+        const variantLookup = new Map<string, string>();
+        for (const v of variants) {
+          variantLookup.set(v.id, v.id);
+          variantLookup.set(v.name.trim().toLowerCase(), v.id);
+        }
+        const resolvedVisibleIds = resolveVisibleVariantIds(
+          dto.visibleVariantIds,
+          variantLookup,
+          dto.name ?? existing.name,
+        );
+        nextDto = { ...dto, visibleVariantIds: resolvedVisibleIds };
+      }
+
+      const [row] = await tx
+        .update(productAddonGroups)
+        .set({ ...nextDto, updatedAt: new Date() })
+        .where(eq(productAddonGroups.id, id))
+        .returning();
+      return row ?? null;
+    });
   }
 
   async deleteAddonGroup(id: string) {
@@ -810,13 +1101,15 @@ export class CatalogRepository {
       const [opt] = await tx
         .select()
         .from(productAddonOptions)
-        .where(eq(productAddonOptions.id, id));
+        .where(eq(productAddonOptions.id, id))
+        .for('update');
       if (!opt) return null;
 
       const [group] = await tx
         .select()
         .from(productAddonGroups)
-        .where(eq(productAddonGroups.id, opt.groupId));
+        .where(eq(productAddonGroups.id, opt.groupId))
+        .for('update');
 
       if (group && group.minSelections > 0) {
         const [{ count }] = await tx

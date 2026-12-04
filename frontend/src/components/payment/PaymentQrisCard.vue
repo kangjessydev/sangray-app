@@ -244,9 +244,9 @@ async function handleFileChange(event: Event) {
       </div>
     </div>
 
-    <!-- Wajib Upload Bukti QRIS (Bila diaktifkan di Admin ADR-013) -->
+    <!-- Upload Bukti QRIS (Wajib atau Opsional sesuai pengaturan Admin) -->
     <div
-      v-if="hasConfiguredQris && requiresProof"
+      v-if="hasConfiguredQris"
       class="rounded-2xl bg-[#F7FAF8] border border-gray-200/80 p-3.5 space-y-3"
     >
       <div
@@ -255,17 +255,32 @@ async function handleFileChange(event: Event) {
       >
         <ShieldCheck class="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
         <p class="text-[11px] font-medium leading-relaxed">
-          Pesanan <strong class="font-bold">#{{ orderNumber }}</strong> sedang menunggu verifikasi kasir. Anda dapat mengunggah ulang bukti pembayaran di bawah ini.
+          Pesanan <strong class="font-bold">#{{ orderNumber }}</strong> sedang menunggu verifikasi kasir. Anda dapat {{ proofPreviewUrl ? 'mengunggah ulang' : 'melampirkan' }} bukti pembayaran di bawah ini.
         </p>
       </div>
 
-      <div class="flex items-center justify-between gap-2">
+      <div class="flex items-start justify-between gap-2">
         <div>
-          <h3 class="text-xs font-black text-gray-900">Upload Bukti Pembayaran</h3>
-          <p class="text-[11px] text-gray-500">Wajib unggah screenshot bukti bayar QRIS</p>
+          <h3 class="text-xs font-black text-gray-900">
+            {{ requiresProof ? 'Upload Bukti Pembayaran' : 'Upload Bukti Pembayaran (Opsional)' }}
+          </h3>
+          <p class="text-[11px] text-gray-500 mt-0.5 leading-relaxed">
+            {{
+              requiresProof
+                ? 'Wajib unggah screenshot bukti bayar QRIS'
+                : 'Tidak wajib — notifikasi QRIS masuk langsung ke kasir (dicek ±5 menit). Kamu boleh lampirkan tangkapan layar di sini untuk mempercepat verifikasi.'
+            }}
+          </p>
         </div>
-        <span class="px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-[10px] font-bold text-rose-700">
-          Wajib
+        <span
+          class="px-2 py-0.5 rounded-full border text-[10px] font-bold shrink-0"
+          :class="
+            requiresProof
+              ? 'bg-rose-50 border-rose-200 text-rose-700'
+              : 'bg-gray-100 border-gray-200 text-gray-600'
+          "
+        >
+          {{ requiresProof ? 'Wajib' : 'Opsional' }}
         </span>
       </div>
 

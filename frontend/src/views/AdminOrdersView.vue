@@ -142,28 +142,36 @@ const {
           <p class="text-sm font-black text-gray-900 mt-1.5 tabular-nums leading-none">
             {{ formatCompactRupiah(summaryMetrics.completedRevenue) }}
           </p>
-          <span class="text-[10px] text-gray-400 mt-1 block tabular-nums">{{ summaryMetrics.completedCount }} selesai</span>
+          <span class="text-[11px] font-medium text-gray-600 mt-1 block tabular-nums">{{ summaryMetrics.completedCount }} selesai</span>
         </div>
       </div>
 
-      <!-- 3. SEGMENTED TAB (Gaya Stitch: track abu lembut + aksen ikon emerald) -->
-      <div class="bg-[#E8ECE9] rounded-full p-1 grid grid-cols-2 gap-1">
+      <!-- 3. SEGMENTED TAB (Neutral Elevated + ARIA) -->
+      <div
+        role="tablist"
+        aria-label="Filter tab pesanan"
+        class="bg-[#E8ECE9] rounded-full p-1 grid grid-cols-2 gap-1"
+      >
         <button
           type="button"
+          role="tab"
+          :aria-selected="activeTab === 'active'"
           @click="activeTab = 'active'"
-          class="h-9 rounded-full text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
-          :class="activeTab === 'active' ? 'bg-[#0F3822] text-white shadow-xs' : 'text-gray-500 hover:text-gray-800'"
+          class="h-10 rounded-full text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
+          :class="activeTab === 'active' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-600 hover:text-gray-900'"
         >
-          <ClipboardList class="h-3.5 w-3.5" :class="activeTab === 'active' ? 'text-emerald-400' : 'text-gray-400'" />
+          <ClipboardList class="h-3.5 w-3.5" :class="activeTab === 'active' ? 'text-[#0F3822]' : 'text-gray-500'" aria-hidden="true" />
           <span>Diproses ({{ activeOrdersCount }})</span>
         </button>
         <button
           type="button"
+          role="tab"
+          :aria-selected="activeTab === 'history'"
           @click="activeTab = 'history'"
-          class="h-9 rounded-full text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
-          :class="activeTab === 'history' ? 'bg-[#0F3822] text-white shadow-xs' : 'text-gray-500 hover:text-gray-800'"
+          class="h-10 rounded-full text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
+          :class="activeTab === 'history' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-600 hover:text-gray-900'"
         >
-          <CheckCircle2 class="h-3.5 w-3.5" :class="activeTab === 'history' ? 'text-emerald-400' : 'text-gray-400'" />
+          <CheckCircle2 class="h-3.5 w-3.5" :class="activeTab === 'history' ? 'text-[#0F3822]' : 'text-gray-500'" aria-hidden="true" />
           <span>Riwayat ({{ historyOrdersCount }})</span>
         </button>
       </div>
@@ -194,11 +202,12 @@ const {
             v-for="chip in ADMIN_ORDER_FILTER_CHIPS"
             :key="chip.id"
             type="button"
+            :aria-pressed="statusFilter === chip.id"
             @click="statusFilter = chip.id"
-            class="h-8 px-3.5 rounded-full text-[11px] font-bold whitespace-nowrap transition cursor-pointer shrink-0"
+            class="min-h-9 px-3.5 rounded-full text-xs font-bold whitespace-nowrap transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
             :class="statusFilter === chip.id
               ? 'bg-[#0F3822] text-white'
-              : 'bg-white border border-gray-200/80 text-gray-600 hover:bg-gray-50'"
+              : 'bg-white border border-gray-200/80 text-gray-700 hover:bg-gray-50'"
           >
             {{ chip.label }}
           </button>

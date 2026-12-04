@@ -1,5 +1,19 @@
 /* Sangray Kopi & Culture — Service Worker Web Push (ADR-014 VAPID Mandiri) */
 
+function sanitizePushUrl(raw) {
+  if (typeof raw !== 'string') return '/notifikasi';
+  const trimmed = raw.trim();
+  if (
+    !trimmed.startsWith('/') ||
+    trimmed.startsWith('//') ||
+    trimmed.includes('\\') ||
+    /[\u0000-\u001f\u007f]/.test(trimmed)
+  ) {
+    return '/notifikasi';
+  }
+  return trimmed;
+}
+
 self.addEventListener('push', (event) => {
   if (!event.data) return;
 
@@ -24,24 +38,54 @@ self.addEventListener('push', (event) => {
     if (text) data.body = text;
   }
 
+  const isStaffOrderAlert = typeof data.tag === 'string' && data.tag.startsWith('order-');
+  const resolvedUrl = sanitizePushUrl(data.url);
+  const resolvedTag = isStaffOrderAlert
+    ? 'sangray-admin-order'
+    : data.tag || 'sangray-notification';
+
   const options = {
     body: data.body,
-    tag: data.tag || 'sangray-notification',
+    tag: resolvedTag,
     data: {
-      url: typeof data.url === 'string' && data.url.startsWith('/') ? data.url : '/notifikasi',
+      url: resolvedUrl,
     },
+    ...(isStaffOrderAlert
+      ? {
+          requireInteraction: true,
+          renotify: true,
+          vibrate: [400, 150, 400, 150, 600],
+        }
+      : {}),
     ...(data.image ? { image: data.image } : {}),
   };
 
-  event.waitUntil(self.registration.showNotification(data.title, options));
+  event.waitUntil(
+    Promise.all([
+      self.registration.showNotification(data.title, options),
+      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+        for (const client of clientList) {
+          client.postMessage({
+            type: 'SANGRAY_PUSH_RECEIVED',
+            payload: {
+              title: data.title,
+              body: data.body,
+              url: resolvedUrl,
+              category: data.category || 'info',
+              tag: resolvedTag,
+            },
+          });
+        }
+      }),
+    ]),
+  );
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl =
-    event.notification.data && typeof event.notification.data.url === 'string'
-      ? event.notification.data.url
-      : '/notifikasi';
+  const targetUrl = sanitizePushUrl(
+    event.notification.data && event.notification.data.url,
+  );
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {

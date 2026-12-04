@@ -10,6 +10,7 @@ import {
   MessageEvent,
   Module,
   NotFoundException,
+  Optional,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -116,6 +117,12 @@ export class PublicOrdersController {
     return this.ordersRepo.submitPaymentProof(orderNumber, dto, token);
   }
 
+  @Get('orders/delivery-pass/:token')
+  @Throttle({ default: { ttl: 60000, limit: 30 } })
+  getPublicDeliveryPass(@Param('token') token: string) {
+    return this.ordersRepo.getPublicDeliveryPass(token);
+  }
+
   @Get('orders/:orderNumber')
   async trackOrder(
     @Param('orderNumber') orderNumber: string,
@@ -146,10 +153,22 @@ export class PublicOrdersController {
 @Controller('admin/orders')
 @UseGuards(AdminAuthGuard, RolesGuard)
 export class AdminOrdersController {
-  constructor(private readonly ordersRepo: OrdersRepository) {}
+  constructor(
+    private readonly ordersRepo: OrdersRepository,
+    @Optional() private readonly orderEvents?: OrderEventsService,
+  ) {}
+
+  @Sse('stream')
+  @Roles('owner', 'courier')
+  streamAdminOrders(): Observable<MessageEvent> {
+    if (!this.orderEvents) {
+      throw new NotFoundException('Stream pesanan staf tidak tersedia');
+    }
+    return this.orderEvents.streamAdminOrders();
+  }
 
   @Get()
-  @Roles('owner', 'manager', 'staff', 'courier')
+  @Roles('owner', 'courier')
   listOrders(
     @Req() req: { user?: { id: string; role?: string } },
     @Query('status') status?: string,
@@ -161,13 +180,13 @@ export class AdminOrdersController {
   }
 
   @Get('rating-summary')
-  @Roles('owner', 'manager', 'staff')
+  @Roles('owner')
   getAdminRatingSummary() {
     return this.ordersRepo.getRatingSummary();
   }
 
   @Get('reviews')
-  @Roles('owner', 'manager')
+  @Roles('owner')
   listReviews(
     @Query(new ZodValidationPipe(listAdminReviewsQuerySchema))
     query: ListAdminReviewsQueryDto,
@@ -176,14 +195,28 @@ export class AdminOrdersController {
   }
 
   @Delete(':id/review')
-  @Roles('owner', 'manager')
+  @Roles('owner')
   @HttpCode(HttpStatus.OK)
   deleteReview(@Param('id', ParseUUIDPipe) id: string) {
     return this.ordersRepo.deleteOrderReview(id);
   }
 
+  @Post(':id/gosend-link')
+  @Roles('owner')
+  @HttpCode(HttpStatus.OK)
+  createGoSendDeliveryPassLink(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: { adminUser?: { id?: string; role?: string }; user?: { id?: string; role?: string } },
+  ) {
+    const actor = req?.adminUser ?? req?.user;
+    console.log(
+      `[AUDIT] POST /admin/orders/${id}/gosend-link by adminUserId=${actor?.id ?? 'unknown'} role=${actor?.role ?? 'unknown'}`,
+    );
+    return this.ordersRepo.createDeliveryPassLink(id);
+  }
+
   @Get(':id')
-  @Roles('owner', 'manager', 'staff', 'courier')
+  @Roles('owner', 'courier')
   async getOrderDetail(
     @Param('id', ParseUUIDPipe) id: string,
     @Req() req: { user?: { id: string; role?: string } },
@@ -199,7 +232,7 @@ export class AdminOrdersController {
   }
 
   @Patch(':id/status')
-  @Roles('owner', 'manager', 'staff', 'courier')
+  @Roles('owner', 'courier')
   updateStatus(
     @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(updateOrderStatusSchema)) dto: UpdateOrderStatusDto,

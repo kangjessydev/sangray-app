@@ -182,10 +182,13 @@ const invoiceHeroMeta = computed(() => {
     };
   }
   if (isVerifying.value) {
+    const hasProof = Boolean(order.hasPaymentProof || order.paymentProofUrl);
     return {
       tone: 'pending' as const,
       title: 'Menunggu Verifikasi Kasir',
-      subtitle: `Bukti pembayaran ${paymentMethodLabel.value} sedang dicek kasir`,
+      subtitle: hasProof
+        ? `Bukti pembayaran ${paymentMethodLabel.value} sedang dicek kasir`
+        : `Konfirmasi pembayaran ${paymentMethodLabel.value} sedang dicek kasir`,
       cancelNote: '',
     };
   }
@@ -205,7 +208,7 @@ const invoiceHeroMeta = computed(() => {
       cancelNote: '',
     };
   }
-  if (methodCodeLower.value === 'cash' || methodCodeLower.value === 'cash_pickup' || payStatusLower.value === 'unpaid') {
+  if (methodCodeLower.value === 'cash' || methodCodeLower.value === 'cash_pickup') {
     const isPickup = String(order.orderType || 'delivery').toLowerCase() === 'pickup';
     return {
       tone: 'paid' as const,
@@ -385,10 +388,10 @@ async function loadInvoice() {
   isDevPreviewInvoice.value = false;
 
   try {
-    const lookupKey = paramId || queryCode;
+    const lookupKey = queryCode || paramId;
 
     if (import.meta.env.DEV && lookupKey) {
-      const demoOrder = getDevInvoiceOrder(lookupKey);
+      const demoOrder = getDevInvoiceOrder(paramId || queryCode);
       if (demoOrder) {
         isDevPreviewInvoice.value = true;
         invoiceData.value = normalizeLoadedInvoice({

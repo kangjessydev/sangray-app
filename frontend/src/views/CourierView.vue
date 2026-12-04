@@ -20,7 +20,6 @@ import {
   useCourierDashboard,
 } from '@/composables/useCourierDashboard';
 import { formatElapsedTime, parseDeliveryAddress } from '@/utils/adminOrderHelpers';
-
 const {
   activeTab,
   allCourierOrders,
@@ -30,8 +29,8 @@ const {
   showPreparingOrders,
   expandedItemsMap,
   isCourierOnline,
+  courierOfflineReason,
   courierMaxDistanceKm,
-  activeSlotSummaryLabel,
   isWaSheetOpen,
   selectedOrderForWa,
   isCompleteSheetOpen,
@@ -46,8 +45,6 @@ const {
   completedCodSummary,
   readyCount,
   deliveringCount,
-  codSummary,
-  formatCompactRupiah,
   fetchCourierOrders,
   toggleExpandItems,
   updateDeliveryStatus,
@@ -66,7 +63,7 @@ const {
     <!-- 1. STICKY HEADER SERAGAM -->
     <StaffPageHeader
       title="Kurir Kafe"
-      :subtitle="`${activeSlotSummaryLabel} • Maks. ${courierMaxDistanceKm} km`"
+      :subtitle="`Kurir Internal • Maks. ${courierMaxDistanceKm} km`"
     >
       <template #icon>
         <Bike class="h-5 w-5" aria-hidden="true" />
@@ -99,7 +96,7 @@ const {
         <div class="flex items-center gap-2 min-w-0">
           <AlertCircle class="h-4 w-4 text-gray-500 shrink-0" />
           <p class="leading-snug font-medium">
-            Kurir sedang <strong>Offline</strong>. Opsi Kurir Kafe di checkout pelanggan dinonaktifkan sementara.
+            Kurir sedang <strong>Offline</strong>. Opsi Kurir Kafe di checkout pelanggan dinonaktifkan sementara<template v-if="courierOfflineReason"> (Alasan: <strong>{{ courierOfflineReason }}</strong>)</template>.
           </p>
         </div>
         <RouterLink
@@ -110,8 +107,8 @@ const {
         </RouterLink>
       </div>
 
-      <!-- 3. STRIP RINGKASAN CEPAT (1 KARTU TERPADU 4 KOLOM ALA STITCH) -->
-      <div class="rounded-2xl bg-white border border-gray-200/70 py-3 px-1.5 shadow-sm grid grid-cols-4 divide-x divide-gray-100">
+      <!-- 3. STRIP RINGKASAN CEPAT (3 KOLOM CASHLESS) -->
+      <div class="rounded-2xl bg-white border border-gray-200/70 py-3 px-1.5 shadow-sm grid grid-cols-3 divide-x divide-gray-100">
         <div class="px-1.5 text-center">
           <span class="text-[11px] font-medium text-gray-500 block">Siap Antar</span>
           <p class="text-lg font-black text-[#0F3822] mt-1 tabular-nums leading-none">{{ readyCount }}</p>
@@ -125,39 +122,39 @@ const {
         </div>
 
         <div class="px-1.5 text-center">
-          <span class="text-[11px] font-medium text-gray-500 block">Tagih COD</span>
-          <p class="text-sm font-black text-gray-900 mt-1.5 tabular-nums leading-none">
-            {{ formatCompactRupiah(codSummary.total) }}
-          </p>
-          <span class="text-[10px] text-gray-400 mt-1 block tabular-nums">{{ codSummary.count }} tunai</span>
-        </div>
-
-        <div class="px-1.5 text-center">
           <span class="text-[11px] font-medium text-gray-500 block">Selesai</span>
           <p class="text-lg font-black text-gray-900 mt-1 tabular-nums leading-none">{{ completedOrders.length }}</p>
-          <span class="text-[10px] text-gray-400 mt-1 block">Riwayat</span>
+          <span class="text-[11px] font-medium text-gray-600 mt-1 block">Riwayat</span>
         </div>
       </div>
 
-      <!-- 4. SEGMENTED TAB (Gaya Stitch: track abu lembut tanpa border + aksen ikon emerald) -->
+      <!-- 4. SEGMENTED TAB (Neutral Elevated + ARIA) -->
       <div class="flex items-center gap-2">
-        <div class="flex-1 bg-[#E8ECE9] rounded-full p-1 grid grid-cols-2 gap-1">
+        <div
+          role="tablist"
+          aria-label="Filter daftar tugas kurir"
+          class="flex-1 bg-[#E8ECE9] rounded-full p-1 grid grid-cols-2 gap-1"
+        >
           <button
             type="button"
+            role="tab"
+            :aria-selected="activeTab === 'active'"
             @click="activeTab = 'active'"
-            class="h-9 rounded-full text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
-            :class="activeTab === 'active' ? 'bg-[#0F3822] text-white shadow-xs' : 'text-gray-500 hover:text-gray-800'"
+            class="h-10 rounded-full text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
+            :class="activeTab === 'active' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-600 hover:text-gray-900'"
           >
-            <Bike class="h-3.5 w-3.5" :class="activeTab === 'active' ? 'text-emerald-400' : 'text-gray-400'" />
+            <Bike class="h-3.5 w-3.5" :class="activeTab === 'active' ? 'text-[#0F3822]' : 'text-gray-500'" aria-hidden="true" />
             <span>Aktif ({{ activeOrdersCount }})</span>
           </button>
           <button
             type="button"
+            role="tab"
+            :aria-selected="activeTab === 'completed'"
             @click="activeTab = 'completed'"
-            class="h-9 rounded-full text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
-            :class="activeTab === 'completed' ? 'bg-[#0F3822] text-white shadow-xs' : 'text-gray-500 hover:text-gray-800'"
+            class="h-10 rounded-full text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
+            :class="activeTab === 'completed' ? 'bg-white text-gray-900 shadow-xs' : 'text-gray-600 hover:text-gray-900'"
           >
-            <CheckCircle2 class="h-3.5 w-3.5" :class="activeTab === 'completed' ? 'text-emerald-400' : 'text-gray-400'" />
+            <CheckCircle2 class="h-3.5 w-3.5" :class="activeTab === 'completed' ? 'text-[#0F3822]' : 'text-gray-500'" aria-hidden="true" />
             <span>Riwayat ({{ historyOrders.length }})</span>
           </button>
         </div>
@@ -181,7 +178,7 @@ const {
         <button
           type="button"
           @click="fetchCourierOrders(false)"
-          class="inline-flex items-center justify-center px-4 py-2 rounded-full bg-[#0F3822] text-white text-xs font-bold hover:bg-[#174E31] active:scale-95 transition cursor-pointer"
+          class="inline-flex items-center justify-center min-h-11 px-5 py-2 rounded-full bg-[#0F3822] text-white text-xs font-bold hover:bg-[#174E31] active:scale-95 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#0F3822]"
         >
           Coba Lagi
         </button>

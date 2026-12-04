@@ -67,12 +67,14 @@ export interface V2CatalogProduct {
   sortOrder: number;
   badge?: string | null;
   tag?: string | null;
+  /** @deprecated Legacy optional fields masih dibaca oleh ProductHeroInfoSection / CheckoutCartUpsellSection */
   categorySubtitle?: string | null;
   prepTime?: string | null;
   nutritionNote?: string | null;
+  /** @deprecated Legacy optional fields */
   rating?: string | null;
+  /** @deprecated Legacy optional fields */
   reviewCount?: string | null;
-  reviewCountNumber?: number | null;
   isBestSeller?: boolean;
   variants: V2ProductVariant[];
   addonGroups: V2ProductAddonGroup[];

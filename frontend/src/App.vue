@@ -7,6 +7,14 @@ import ToastContainer from './components/ToastContainer.vue';
 import FloatingOrderBar from './components/FloatingOrderBar.vue';
 import OrderReviewModal from './components/OrderReviewModal.vue';
 import { useCartStore } from './stores/cart';
+import { useAuthStore } from './stores/auth';
+import {
+  isCashierRinging,
+  ringingOrderNumber,
+  startAdminCashierMonitor,
+  stopAdminCashierMonitor,
+  stopCashierRinging,
+} from '@/composables/useAdminCashierAlert';
 import {
   dismissReviewPrompt,
   getActivePaidOrders,
@@ -62,6 +70,33 @@ function refreshFloatingOrder() {
 let unsubscribeOrdersUpdated: (() => void) | null = null;
 let removeTransitionGuard: (() => void) | null = null;
 
+const authStore = useAuthStore();
+const isStaffAdminSession = computed(
+  () =>
+    authStore.isAuthenticated &&
+    authStore.adminUser?.uiRole !== 'COURIER' &&
+    route.path.startsWith('/admin'),
+);
+
+watch(
+  isStaffAdminSession,
+  (active) => {
+    if (active) {
+      startAdminCashierMonitor();
+    } else {
+      stopAdminCashierMonitor();
+    }
+  },
+  { immediate: true },
+);
+
+function handleOpenRingingOrders() {
+  stopCashierRinging();
+  if (route.path !== '/admin/orders') {
+    void router.push('/admin/orders');
+  }
+}
+
 onMounted(() => {
   refreshFloatingOrder();
   unsubscribeOrdersUpdated = subscribeV2OrdersUpdated(refreshFloatingOrder);
@@ -70,6 +105,7 @@ onMounted(() => {
 onUnmounted(() => {
   unsubscribeOrdersUpdated?.();
   removeTransitionGuard?.();
+  stopAdminCashierMonitor();
 });
 
 watch(
@@ -157,11 +193,14 @@ function handleDismissReview(orderId: string) {
   dismissReviewPrompt(orderId);
 }
 
-// Transisi rute dua arah: slide-left saat masuk sub-halaman V2, slide-right saat kembali
+// Transisi rute dua arah: slide-left saat masuk sub-halaman lebih dalam, slide-right saat kembali
 const transitionName = ref('');
 
-function isV2SubPage(path: string) {
-  return (
+function getSubPageDepth(path: string): number {
+  if (path.startsWith('/admin/broadcasts/new')) {
+    return 2;
+  }
+  if (
     path.startsWith('/login') ||
     path.startsWith('/menu/') ||
     path.startsWith('/promo/') ||
@@ -169,12 +208,18 @@ function isV2SubPage(path: string) {
     path.startsWith('/admin/orders/') ||
     path.startsWith('/admin/products/') ||
     path.startsWith('/admin/promos') ||
+    path.startsWith('/admin/settings/') ||
+    path.startsWith('/admin/broadcasts') ||
     path.startsWith('/notifikasi') ||
     path.startsWith('/checkout') ||
     path.startsWith('/pembayaran/') ||
     path.startsWith('/tracking') ||
-    path.startsWith('/invoice')
-  );
+    path.startsWith('/invoice') ||
+    path.startsWith('/antar/')
+  ) {
+    return 1;
+  }
+  return 0;
 }
 
 removeTransitionGuard = router.beforeEach((to, from) => {
@@ -183,12 +228,12 @@ removeTransitionGuard = router.beforeEach((to, from) => {
     return;
   }
 
-  const isEnteringDetail = isV2SubPage(to.path) && !isV2SubPage(from.path);
-  const isLeavingDetail = isV2SubPage(from.path) && !isV2SubPage(to.path);
+  const toDepth = getSubPageDepth(to.path);
+  const fromDepth = getSubPageDepth(from.path);
 
-  if (isEnteringDetail) {
+  if (toDepth > fromDepth) {
     transitionName.value = 'page-slide-left';
-  } else if (isLeavingDetail) {
+  } else if (toDepth < fromDepth) {
     transitionName.value = 'page-slide-right';
   } else if (to.path !== from.path) {
     transitionName.value = 'page-fade';
@@ -202,6 +247,37 @@ removeTransitionGuard = router.beforeEach((to, from) => {
   <div class="min-h-screen bg-gray-100 flex justify-center">
     <!-- Mobile Container Shell (Max-W-MD) -->
     <div class="w-full max-w-md min-h-screen bg-white shadow-2xl relative flex flex-col overflow-x-hidden">
+      <!-- Banner Dering Mode Kasir (Global /admin/* saat ada pesanan baru) -->
+      <div
+        v-if="isCashierRinging && isStaffAdminSession"
+        role="alert"
+        class="sticky top-0 z-50 bg-[#0F3822] text-white px-3.5 py-2.5 flex items-center justify-between gap-2 shadow-md"
+      >
+        <div class="min-w-0">
+          <p class="text-xs font-extrabold leading-tight truncate">
+            Pesanan Baru Masuk! {{ ringingOrderNumber ? `#${ringingOrderNumber}` : '' }}
+          </p>
+          <p class="text-[11px] text-emerald-100/90 leading-tight">
+            Ketuk Buka atau Matikan Dering
+          </p>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            class="h-8 px-2.5 rounded-full bg-white text-[#0F3822] text-[11px] font-extrabold hover:bg-emerald-50 cursor-pointer"
+            @click="handleOpenRingingOrders"
+          >
+            Buka
+          </button>
+          <button
+            type="button"
+            class="h-8 px-2.5 rounded-full bg-white/15 border border-white/25 text-white text-[11px] font-bold hover:bg-white/25 cursor-pointer"
+            @click="stopCashierRinging"
+          >
+            Matikan
+          </button>
+        </div>
+      </div>
       <main class="flex-1 relative">
         <router-view v-slot="{ Component, route: currentRoute }">
           <transition :name="transitionName">

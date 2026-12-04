@@ -3,15 +3,32 @@ import { isValidSafeImageUrl } from '../operations/operations.dto';
 
 const slugRegex = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_IMAGE_PATH_LENGTH = 2_900_000; // Selaras Keputusan #1 Opsi A: Base64 raster <= 2 MB (~2.8 MB teks)
+const MAX_PG_BIGINT = 9223372036854775807n;
+const MIN_PG_BIGINT = -9223372036854775808n;
+const MAX_PG_INT = 2_147_483_647;
+const MIN_PG_INT = -2_147_483_648;
+const MAX_CATALOG_PAGE = 10_000;
+const MAX_PREORDER_LEAD_DAYS = 365;
+const MAX_VARIANTS_PER_PRODUCT = 50;
+const MAX_ADDON_GROUPS_PER_PRODUCT = 30;
+const MAX_ADDON_OPTIONS_PER_GROUP = 50;
+const MAX_VISIBLE_VARIANT_IDS = 50;
 
 const nonNegativeBigInt = z
-  .union([z.bigint(), z.number().int(), z.string().regex(/^\d+$/)])
+  .union([z.bigint(), z.number().int(), z.string().max(19).regex(/^\d{1,19}$/)])
   .transform((val) => BigInt(val))
-  .refine((val) => val >= 0n, { message: 'Nilai rupiah tidak boleh negatif' });
+  .refine((val) => val >= 0n && val <= MAX_PG_BIGINT, {
+    message: 'Nilai rupiah harus antara 0 hingga batas maksimum bigint PostgreSQL',
+  });
 
 const signedBigInt = z
-  .union([z.bigint(), z.number().int(), z.string().regex(/^-?\d+$/)])
-  .transform((val) => BigInt(val));
+  .union([z.bigint(), z.number().int(), z.string().max(20).regex(/^-?\d{1,19}$/)])
+  .transform((val) => BigInt(val))
+  .refine((val) => val >= MIN_PG_BIGINT && val <= MAX_PG_BIGINT, {
+    message: 'Nilai rupiah di luar batas bigint PostgreSQL',
+  });
+
+const pgInt = z.number().int().min(MIN_PG_INT).max(MAX_PG_INT);
 
 export const safeImagePathSchema = z
   .string()
@@ -54,7 +71,7 @@ export const slugParamSchema = z.object({
 });
 
 export const catalogQuerySchema = z.object({
-  page: z.coerce.number().int().min(1).default(1),
+  page: z.coerce.number().int().min(1).max(MAX_CATALOG_PAGE).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
   search: z.string().trim().min(1).max(100).optional(),
   categoryId: z.string().uuid().optional(),
@@ -79,7 +96,7 @@ export const createCategorySchema = z
       .regex(slugRegex, 'Slug hanya boleh huruf kecil, angka, dan tanda hubung'),
     description: z.string().trim().max(1000).nullable().optional(),
     imagePath: safeImagePathSchema,
-    sortOrder: z.number().int().default(0),
+    sortOrder: pgInt.default(0),
     isActive: z.boolean().default(true),
   })
   .strict();
@@ -117,7 +134,7 @@ export const createAddonOptionSchema = z
     badge: z.string().trim().max(60).nullable().optional(),
     icon: z.string().trim().max(60).nullable().optional(),
     isAvailable: z.boolean().default(true),
-    sortOrder: z.number().int().default(0),
+    sortOrder: pgInt.default(0),
   })
   .strict();
 
@@ -132,7 +149,7 @@ export const atomicAddonOptionItemSchema = z
     badge: z.string().trim().max(60).nullable().optional(),
     icon: z.string().trim().max(60).nullable().optional(),
     isAvailable: z.boolean().default(true),
-    sortOrder: z.number().int().default(0),
+    sortOrder: pgInt.default(0),
   })
   .strict();
 
@@ -171,13 +188,17 @@ function validateAddonGroupIntegrity(
 const addonGroupBaseSchema = z
   .object({
     name: z.string().trim().min(1).max(100),
-    minSelections: z.number().int().min(0).default(0),
-    maxSelections: z.number().int().min(1).default(1),
+    minSelections: z.number().int().min(0).max(MAX_PG_INT).default(0),
+    maxSelections: z.number().int().min(1).max(MAX_PG_INT).default(1),
     displayType: z.enum(['tab', 'radio', 'checkbox']).optional(),
-    visibleVariantIds: z.array(z.string().trim().min(1)).nullable().optional(),
-    sortOrder: z.number().int().default(0),
+    visibleVariantIds: z
+      .array(z.string().trim().min(1).max(120))
+      .max(MAX_VISIBLE_VARIANT_IDS)
+      .nullable()
+      .optional(),
+    sortOrder: pgInt.default(0),
     isActive: z.boolean().default(true),
-    options: z.array(createAddonOptionSchema).optional(),
+    options: z.array(createAddonOptionSchema).max(MAX_ADDON_OPTIONS_PER_GROUP).optional(),
   })
   .strict();
 
@@ -219,13 +240,17 @@ export const atomicAddonGroupItemSchema = z
   .object({
     id: z.string().uuid('Format UUID grup addon tidak valid').optional(),
     name: z.string().trim().min(1).max(100),
-    minSelections: z.number().int().min(0).default(0),
-    maxSelections: z.number().int().min(1).default(1),
+    minSelections: z.number().int().min(0).max(MAX_PG_INT).default(0),
+    maxSelections: z.number().int().min(1).max(MAX_PG_INT).default(1),
     displayType: z.enum(['tab', 'radio', 'checkbox']).optional(),
-    visibleVariantIds: z.array(z.string().trim().min(1)).nullable().optional(),
-    sortOrder: z.number().int().default(0),
+    visibleVariantIds: z
+      .array(z.string().trim().min(1).max(120))
+      .max(MAX_VISIBLE_VARIANT_IDS)
+      .nullable()
+      .optional(),
+    sortOrder: pgInt.default(0),
     isActive: z.boolean().default(true),
-    options: z.array(atomicAddonOptionItemSchema).default([]),
+    options: z.array(atomicAddonOptionItemSchema).max(MAX_ADDON_OPTIONS_PER_GROUP).default([]),
   })
   .strict()
   .transform((d) => ({
@@ -256,10 +281,10 @@ const productFieldsShape = {
   nutritionNote: z.string().trim().max(1000).nullable().optional(),
   isAvailable: z.boolean().default(true),
   isActive: z.boolean().default(true),
-  isPreorder: z.boolean().default(false),
-  preorderLeadDays: z.number().int().min(1).default(1),
+  isPreorder: z.boolean().optional(),
+  preorderLeadDays: z.number().int().min(1).max(MAX_PREORDER_LEAD_DAYS).default(1),
   preorderNote: z.string().trim().max(150).nullable().optional(),
-  sortOrder: z.number().int().default(0),
+  sortOrder: pgInt.default(0),
 };
 
 function validateVariantsPayload(
@@ -307,11 +332,62 @@ function validateVariantsPayload(
   });
 }
 
+function validateAddonGroupsPayload(
+  addonGroups:
+    | Array<{ id?: string; options?: Array<{ id?: string }> }>
+    | undefined,
+  ctx: z.RefinementCtx,
+) {
+  if (!addonGroups || addonGroups.length === 0) return;
+
+  const seenGroupIds = new Set<string>();
+  const seenOptionIds = new Set<string>();
+
+  addonGroups.forEach((grp, gIdx) => {
+    if (grp.id) {
+      if (seenGroupIds.has(grp.id)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `ID grup addon duplikat dalam payload: '${grp.id}'`,
+          path: ['addonGroups', gIdx, 'id'],
+        });
+      }
+      seenGroupIds.add(grp.id);
+    }
+
+    grp.options?.forEach((opt, oIdx) => {
+      if (opt.id) {
+        if (seenOptionIds.has(opt.id)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `ID opsi addon duplikat dalam payload: '${opt.id}'`,
+            path: ['addonGroups', gIdx, 'options', oIdx, 'id'],
+          });
+        }
+        seenOptionIds.add(opt.id);
+      }
+    });
+  });
+}
+
+function validatePreorderBatchConsistency(
+  data: { isPreorder?: boolean; poBatchId?: string | null },
+  ctx: z.RefinementCtx,
+) {
+  if (data.isPreorder === false && data.poBatchId !== undefined && data.poBatchId !== null) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'poBatchId tidak boleh diisi saat isPreorder bernilai false',
+      path: ['poBatchId'],
+    });
+  }
+}
+
 export const createProductSchema = z
   .object({
     ...productFieldsShape,
-    variants: z.array(createVariantSchema).optional(),
-    addonGroups: z.array(createAddonGroupSchema).optional(),
+    variants: z.array(createVariantSchema).max(MAX_VARIANTS_PER_PRODUCT).optional(),
+    addonGroups: z.array(createAddonGroupSchema).max(MAX_ADDON_GROUPS_PER_PRODUCT).optional(),
   })
   .strict()
   .superRefine((d, ctx) => {
@@ -323,8 +399,13 @@ export const createProductSchema = z
         path: ['originalPrice'],
       });
     }
+    validatePreorderBatchConsistency(d, ctx);
     validateVariantsPayload(d.price, d.variants, ctx);
-  });
+  })
+  .transform((d) => ({
+    ...d,
+    isPreorder: d.isPreorder ?? Boolean(d.poBatchId),
+  }));
 
 export const updateProductSchema = z
   .object(productFieldsShape)
@@ -341,14 +422,15 @@ export const updateProductSchema = z
         });
       }
     }
+    validatePreorderBatchConsistency(d, ctx);
   });
 
 export const atomicUpdateProductSchema = z
   .object(productFieldsShape)
   .partial()
   .extend({
-    variants: z.array(atomicVariantItemSchema).optional(),
-    addonGroups: z.array(atomicAddonGroupItemSchema).optional(),
+    variants: z.array(atomicVariantItemSchema).max(MAX_VARIANTS_PER_PRODUCT).optional(),
+    addonGroups: z.array(atomicAddonGroupItemSchema).max(MAX_ADDON_GROUPS_PER_PRODUCT).optional(),
   })
   .strict()
   .superRefine((d, ctx) => {
@@ -362,7 +444,9 @@ export const atomicUpdateProductSchema = z
         });
       }
     }
+    validatePreorderBatchConsistency(d, ctx);
     validateVariantsPayload(d.price, d.variants, ctx);
+    validateAddonGroupsPayload(d.addonGroups, ctx);
   });
 
 export const reorderProductsSchema = z
@@ -372,7 +456,7 @@ export const reorderProductsSchema = z
         z
           .object({
             id: z.string().uuid('Format UUID produk tidak valid'),
-            sortOrder: z.number().int().min(0, 'sortOrder minimal 0'),
+            sortOrder: z.number().int().min(0, 'sortOrder minimal 0').max(MAX_PG_INT),
           })
           .strict(),
       )

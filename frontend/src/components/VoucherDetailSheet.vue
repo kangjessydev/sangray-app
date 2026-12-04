@@ -165,7 +165,7 @@ function formatPaymentMethodLabel(method: V2TargetPaymentMethod | null): string 
       return 'Transfer Bank';
     case 'cash':
     case 'cash_pickup':
-      return 'Tunai / COD';
+      return 'Pembayaran Digital';
     default:
       return formatDynamicCodeLabel(method);
   }

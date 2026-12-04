@@ -139,16 +139,21 @@ export function useMenuCatalog(onFocusSearch?: () => void) {
     if (!silent || rawProducts.value.length === 0) {
       catalogLoading.value = true;
     }
-    catalogError.value = null;
+    if (!silent) {
+      catalogError.value = null;
+    }
     try {
       const res = await fetchPublicCatalog();
       rawCategories.value = res.categories;
       rawProducts.value = res.products;
+      catalogError.value = null;
     } catch (err) {
-      catalogError.value =
-        err instanceof Error && err.message
-          ? err.message
-          : 'Gagal memuat daftar menu dari server. Periksa koneksi internet Anda.';
+      if (!silent || rawProducts.value.length === 0) {
+        catalogError.value =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Gagal memuat daftar menu dari server. Periksa koneksi internet Anda.';
+      }
     } finally {
       catalogLoading.value = false;
     }
@@ -170,6 +175,23 @@ export function useMenuCatalog(onFocusSearch?: () => void) {
   function handlePromosRefresh() {
     refreshLocalPrefs();
     void loadPromosFromApi();
+  }
+
+  let lastForegroundSyncAt = 0;
+
+  function handleForegroundRevalidate() {
+    refreshLocalPrefs();
+    const now = Date.now();
+    if (now - lastForegroundSyncAt < 15_000) return;
+    lastForegroundSyncAt = now;
+    void loadCatalogFromApi(true);
+    void loadPromosFromApi();
+  }
+
+  function handleVisibilityChange() {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      handleForegroundRevalidate();
+    }
   }
 
   function handleStorageSync(event: StorageEvent) {
@@ -195,6 +217,7 @@ export function useMenuCatalog(onFocusSearch?: () => void) {
   }
 
   onMounted(() => {
+    lastForegroundSyncAt = Date.now();
     refreshLocalPrefs();
     void loadCatalogFromApi();
     void loadPromosFromApi();
@@ -203,7 +226,8 @@ export function useMenuCatalog(onFocusSearch?: () => void) {
       window.addEventListener('storage', handleStorageSync);
       window.addEventListener(V2_FAVORITES_UPDATED_EVENT, refreshLocalPrefs);
       window.addEventListener(V2_PROMOS_UPDATED_EVENT, handlePromosRefresh);
-      window.addEventListener('focus', handlePromosRefresh);
+      window.addEventListener('focus', handleForegroundRevalidate);
+      document.addEventListener('visibilitychange', handleVisibilityChange);
     }
   });
 
@@ -212,7 +236,8 @@ export function useMenuCatalog(onFocusSearch?: () => void) {
       window.removeEventListener('storage', handleStorageSync);
       window.removeEventListener(V2_FAVORITES_UPDATED_EVENT, refreshLocalPrefs);
       window.removeEventListener(V2_PROMOS_UPDATED_EVENT, handlePromosRefresh);
-      window.removeEventListener('focus', handlePromosRefresh);
+      window.removeEventListener('focus', handleForegroundRevalidate);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     }
   });
 
@@ -460,6 +485,47 @@ export function useMenuCatalog(onFocusSearch?: () => void) {
             (n) => n.includes('less sweet') || n.includes('50%'),
           );
           if (!hasLess) return false;
+        } else if (diet === 'low_cal') {
+          const calMatch = nut.match(/(\d+)\s*(?:kkal|kcal|kal)\b/);
+          const parsedCal = calMatch ? Number(calMatch[1]) : null;
+          const hasLowCalOption = productHasAvailableVariantOrOption(
+            product,
+            (n) =>
+              n.includes('rendah kalori') ||
+              n.includes('low cal') ||
+              n.includes('tanpa gula') ||
+              n.includes('0%'),
+          );
+          const isLowCalTagged =
+            (parsedCal !== null && parsedCal <= 150) ||
+            nut.includes('rendah kalori') ||
+            nut.includes('low cal') ||
+            tag.includes('rendah kalori') ||
+            tag.includes('low cal');
+          if (!hasLowCalOption && !isLowCalTagged) return false;
+        } else if (diet === 'non_dairy') {
+          const hasNonDairyOption = productHasAvailableVariantOrOption(
+            product,
+            (n) =>
+              n.includes('oat') ||
+              n.includes('almond') ||
+              n.includes('soy') ||
+              n.includes('non-dairy') ||
+              n.includes('non dairy'),
+          );
+          const isTaggedNonDairy =
+            nut.includes('non-dairy') ||
+            nut.includes('non dairy') ||
+            nut.includes('bebas susu') ||
+            nut.includes('oat') ||
+            tag.includes('non-dairy') ||
+            tag.includes('plant-based');
+          const combinedText = `${product.name} ${product.description || ''} ${nut}`.toLowerCase();
+          const containsDairy =
+            /\b(susu|milk|dairy|latte|cappuccino|creamer|krimer|keju|cheese|butter|mentega)\b/.test(
+              combinedText,
+            );
+          if (!hasNonDairyOption && !isTaggedNonDairy && containsDairy) return false;
         }
       }
     }
@@ -612,6 +678,7 @@ export function useMenuCatalog(onFocusSearch?: () => void) {
       isPreorder: product.isPreorder,
       preorderLeadDays: product.preorderLeadDays,
       preorderNote: product.preorderNote,
+      poBatchId: product.poBatchId ?? null,
     };
 
     const check = cartStore.canAddItem(newItem);

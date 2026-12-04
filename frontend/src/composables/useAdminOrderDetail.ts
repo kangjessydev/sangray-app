@@ -1,6 +1,11 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ApiError, request } from '@/api/client';
+import { subscribeAdminOrderStream } from '@/composables/useAdminOrderStream';
+import {
+  stopCashierRinging,
+  suppressCashierAlertForOrder,
+} from '@/composables/useAdminCashierAlert';
 import { useAuthStore } from '@/stores/auth';
 import { useToastStore } from '@/stores/toast';
 import {
@@ -119,12 +124,23 @@ export function useAdminOrderDetail() {
   const paymentProofUrl = computed(() => getOrderPaymentProofUrl(order.value));
 
   let detailAbortController: AbortController | null = null;
+  let lastLoadedOrderId = '';
+  let unsubscribeAdminStream: (() => void) | null = null;
+  let sseRefreshDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastForegroundSyncAt = 0;
 
-  async function fetchOrderDetail() {
-    checkedItemIds.value = {};
+  async function loadOrderDetail(options?: { silent?: boolean }) {
+    const isSilent = Boolean(options?.silent && order.value);
+    if (isSilent && (Boolean(detailAbortController) || actionLoading.value !== null)) {
+      return;
+    }
+    if (lastLoadedOrderId !== orderId.value) {
+      checkedItemIds.value = {};
+      lastLoadedOrderId = orderId.value;
+    }
 
     if (!authStore.isAuthenticated) {
-      router.replace('/admin');
+      router.replace({ name: 'staff-login', query: { redirect: route.fullPath } });
       return;
     }
 
@@ -132,23 +148,31 @@ export function useAdminOrderDetail() {
     const controller = new AbortController();
     detailAbortController = controller;
 
-    loading.value = true;
-    errorMsg.value = null;
+    if (!isSilent) {
+      loading.value = true;
+      errorMsg.value = null;
+    }
     try {
       const data = await request<any>(`/admin/orders/${encodeURIComponent(orderId.value)}`, {
         signal: controller.signal,
       });
       if (controller.signal.aborted) return;
-      order.value = data;
+      order.value = {
+        ...data,
+        gosendDriverNote: data?.gosendDriverNote ?? data?.delivery?.gosendDriverNote ?? null,
+      };
+      errorMsg.value = null;
     } catch (err: unknown) {
       if (isAbortError(err)) return;
       if (err instanceof ApiError && err.statusCode === 401) {
         authStore.clearSession(true);
         toastStore.error('Sesi berakhir, silakan masuk kembali');
-        router.replace('/admin');
+        router.replace({ name: 'staff-login', query: { redirect: route.fullPath } });
         return;
       }
-      errorMsg.value = err instanceof Error ? err.message : 'Gagal memuat detail pesanan';
+      if (!isSilent) {
+        errorMsg.value = err instanceof Error ? err.message : 'Gagal memuat detail pesanan';
+      }
     } finally {
       if (detailAbortController === controller) {
         detailAbortController = null;
@@ -157,38 +181,28 @@ export function useAdminOrderDetail() {
     }
   }
 
+  function fetchOrderDetail() {
+    return loadOrderDetail();
+  }
+
   async function updateStatus(
     nextStatus: string,
     defaultNote: string,
-    extraPayload?: { prepEstimateMinutes?: number; gosendDriverNote?: string; codCashConfirmed?: boolean },
-  ) {
-    if (!order.value) return;
-    if (String(order.value.id).startsWith('ord-demo-')) {
-      order.value.status = nextStatus;
-      if (extraPayload?.prepEstimateMinutes !== undefined) {
-        order.value.prepEstimateMinutes = extraPayload.prepEstimateMinutes;
-      }
-      if (extraPayload?.gosendDriverNote) {
-        order.value.gosendDriverNote = extraPayload.gosendDriverNote;
-      }
-      order.value.statusHistories = [
-        ...(order.value.statusHistories || []),
-        { id: `h-${Date.now()}`, newStatus: nextStatus, createdAt: new Date().toISOString(), note: defaultNote },
-      ];
-      syncOrderPatchToCustomerStorage({
-        id: order.value.id,
-        orderNumber: order.value.orderNumber,
-        status: order.value.status,
-        paymentStatus: order.value.paymentStatus,
-        prepEstimateMinutes: order.value.prepEstimateMinutes,
-      });
-      toastStore.success(`Status diperbarui ke ${getAdminOrderStatusText(nextStatus)}`);
-      return;
-    }
-    if (!authStore.isAuthenticated) return;
+    extraPayload?: {
+      prepEstimateMinutes?: number;
+      gosendDriverNote?: string;
+      codCashConfirmed?: boolean;
+      completionNotes?: string;
+    },
+  ): Promise<boolean> {
+    if (!order.value || actionLoading.value) return false;
+    if (!authStore.isAuthenticated) return false;
     actionLoading.value = 'status';
     try {
-      const bodyPayload: Record<string, unknown> = { status: nextStatus, note: defaultNote };
+      const bodyPayload: Record<string, unknown> = {
+        status: nextStatus,
+        note: defaultNote.slice(0, 255),
+      };
       if (extraPayload?.prepEstimateMinutes !== undefined) {
         bodyPayload.prepEstimateMinutes = extraPayload.prepEstimateMinutes;
       }
@@ -197,6 +211,9 @@ export function useAdminOrderDetail() {
       }
       if (extraPayload?.codCashConfirmed === true) {
         bodyPayload.codCashConfirmed = true;
+      }
+      if (extraPayload?.completionNotes) {
+        bodyPayload.completionNotes = extraPayload.completionNotes.slice(0, 255);
       }
       const updated = await request<any>(`/admin/orders/${encodeURIComponent(order.value.id)}/status`, {
         method: 'PATCH',
@@ -207,7 +224,15 @@ export function useAdminOrderDetail() {
       const resolvedPrepMinutes =
         updated?.prepEstimateMinutes ?? extraPayload?.prepEstimateMinutes ?? order.value.prepEstimateMinutes;
       if (updated && typeof updated === 'object') {
-        order.value = { ...order.value, ...updated };
+        order.value = {
+          ...order.value,
+          ...updated,
+          gosendDriverNote:
+            updated?.gosendDriverNote ??
+            updated?.delivery?.gosendDriverNote ??
+            order.value.gosendDriverNote ??
+            null,
+        };
       }
       syncOrderPatchToCustomerStorage({
         id: updated?.id ?? order.value.id,
@@ -219,12 +244,14 @@ export function useAdminOrderDetail() {
       });
       toastStore.success(`Status diperbarui ke ${getAdminOrderStatusText(resolvedStatus)}`);
       await fetchOrderDetail();
+      return true;
     } catch (err: unknown) {
       if (err instanceof ApiError && err.statusCode === 401) {
         authStore.clearSession(true);
-        return;
+        return false;
       }
       toastStore.error(err instanceof Error ? err.message : 'Gagal mengubah status pesanan');
+      return false;
     } finally {
       actionLoading.value = null;
     }
@@ -241,29 +268,15 @@ export function useAdminOrderDetail() {
       order.value.status === 'placed'
         ? `Pesanan diterima & mulai disiapkan dapur (estimasi ${minutes} menit)`
         : `Dapur mulai menyiapkan pesanan (estimasi ${minutes} menit)`;
-    await updateStatus('preparing', note, { prepEstimateMinutes: minutes });
-    isPrepareSheetOpen.value = false;
+    const ok = await updateStatus('preparing', note, { prepEstimateMinutes: minutes });
+    if (ok) {
+      isPrepareSheetOpen.value = false;
+    }
   }
 
   async function handleConfirmCancel(reasonInput: string) {
-    if (!order.value) return;
+    if (!order.value || actionLoading.value) return;
     const note = reasonInput.trim() || 'Dibatalkan oleh kasir/admin kafe';
-    if (String(order.value.id).startsWith('ord-demo-')) {
-      order.value.status = 'cancelled';
-      order.value.cancellationReason = note;
-      order.value.statusHistories = [
-        ...(order.value.statusHistories || []),
-        { id: `h-${Date.now()}`, newStatus: 'cancelled', createdAt: new Date().toISOString(), note },
-      ];
-      syncOrderPatchToCustomerStorage({
-        id: order.value.id,
-        orderNumber: order.value.orderNumber,
-        status: order.value.status,
-      });
-      isCancelSheetOpen.value = false;
-      toastStore.success('Pesanan dibatalkan');
-      return;
-    }
     if (!authStore.isAuthenticated) return;
     actionLoading.value = 'cancel';
     try {
@@ -300,37 +313,15 @@ export function useAdminOrderDetail() {
   }
 
   async function confirmPayment() {
-    if (!order.value) return;
-    if (String(order.value.id).startsWith('ord-demo-')) {
-      order.value.paymentStatus = 'paid';
-      if (order.value.status === 'awaiting_payment') {
-        order.value.status = 'confirmed';
-        order.value.statusHistories = [
-          ...(order.value.statusHistories || []),
-          {
-            id: `h-${Date.now()}`,
-            newStatus: 'confirmed',
-            createdAt: new Date().toISOString(),
-            note: 'Pembayaran dikonfirmasi lunas oleh admin',
-          },
-        ];
-      }
-      syncOrderPatchToCustomerStorage({
-        id: order.value.id,
-        orderNumber: order.value.orderNumber,
-        status: order.value.status,
-        paymentStatus: order.value.paymentStatus,
-      });
-      isPaymentConfirmSheetOpen.value = false;
-      toastStore.success('Pembayaran dikonfirmasi lunas');
-      return;
-    }
+    if (!order.value || actionLoading.value) return;
     if (!authStore.isAuthenticated) return;
+    suppressCashierAlertForOrder(order.value.orderNumber);
+    stopCashierRinging();
     actionLoading.value = 'payment';
     try {
       const updated = await request<any>(`/admin/payments/${encodeURIComponent(order.value.id)}/confirm`, {
         method: 'POST',
-        body: JSON.stringify({ note: 'Dikonfirmasi manual oleh admin di detail pesanan V2' }),
+        body: JSON.stringify({ note: 'Pembayaran dikonfirmasi lunas oleh admin' }),
       });
       if (updated && typeof updated === 'object') {
         order.value = { ...order.value, ...updated };
@@ -368,31 +359,19 @@ export function useAdminOrderDetail() {
   }
 
   async function confirmPickupHandover() {
-    if (!order.value) return;
+    if (!order.value || actionLoading.value) return;
     const note = 'Diserahkan langsung ke pelanggan';
-    if (String(order.value.id).startsWith('ord-demo-')) {
-      order.value.status = 'completed';
-      order.value.paymentStatus = 'paid';
-      order.value.statusHistories = [
-        ...(order.value.statusHistories || []),
-        { id: `h-${Date.now()}`, newStatus: 'completed', createdAt: new Date().toISOString(), note },
-      ];
-      syncOrderPatchToCustomerStorage({
-        id: order.value.id,
-        orderNumber: order.value.orderNumber,
-        status: order.value.status,
-        paymentStatus: order.value.paymentStatus,
-      });
-      isPickupHandoverSheetOpen.value = false;
-      toastStore.success(`Pesanan #${order.value.orderNumber} selesai diserahkan`);
-      return;
-    }
     const needsCodConfirm =
       isPayOnFulfillmentOrder(order.value) &&
       order.value.paymentStatus !== 'paid' &&
       Number(order.value.totalAmount ?? 0) > 0;
-    await updateStatus('completed', note, needsCodConfirm ? { codCashConfirmed: true } : undefined);
-    isPickupHandoverSheetOpen.value = false;
+    const ok = await updateStatus('completed', note, {
+      ...(needsCodConfirm ? { codCashConfirmed: true } : {}),
+      completionNotes: note,
+    });
+    if (ok) {
+      isPickupHandoverSheetOpen.value = false;
+    }
   }
 
   function openGoSendSheet(mode: 'handover' | 'complete') {
@@ -402,61 +381,32 @@ export function useAdminOrderDetail() {
   }
 
   async function confirmGoSendAction(driverNoteInput: string) {
-    if (!order.value) return;
+    if (!order.value || actionLoading.value) return;
     if (goSendSheetMode.value === 'handover') {
       const driverNote = driverNoteInput.trim();
       const note = driverNote
         ? `Pesanan diserahkan ke driver GoSend (${driverNote})`
         : 'Pesanan diserahkan ke driver GoSend';
-      if (String(order.value.id).startsWith('ord-demo-')) {
-        order.value.status = 'delivering';
-        if (driverNote) {
+      const ok = await updateStatus('delivering', note, driverNote ? { gosendDriverNote: driverNote } : undefined);
+      if (ok) {
+        if (order.value && driverNote) {
           order.value.gosendDriverNote = driverNote;
         }
-        order.value.statusHistories = [
-          ...(order.value.statusHistories || []),
-          { id: `h-${Date.now()}`, newStatus: 'delivering', createdAt: new Date().toISOString(), note },
-        ];
-        syncOrderPatchToCustomerStorage({
-          id: order.value.id,
-          orderNumber: order.value.orderNumber,
-          status: order.value.status,
-        });
         isGoSendSheetOpen.value = false;
-        toastStore.success(`Pesanan #${order.value.orderNumber} diserahkan ke driver GoSend`);
-        return;
       }
-      await updateStatus('delivering', note, driverNote ? { gosendDriverNote: driverNote } : undefined);
-      if (order.value && driverNote) {
-        order.value.gosendDriverNote = driverNote;
-      }
-      isGoSendSheetOpen.value = false;
       return;
     }
 
-    const savedDriverNote = String(order.value.gosendDriverNote || '').trim();
+    const savedDriverNote = String(
+      order.value.gosendDriverNote || order.value.delivery?.gosendDriverNote || '',
+    ).trim();
     const completionNote = savedDriverNote
-      ? `Diserahkan via GoSend (${savedDriverNote})`
+      ? `Diserahkan via GoSend (${savedDriverNote})`.slice(0, 255)
       : 'Diserahkan via GoSend & diterima pelanggan';
-    if (String(order.value.id).startsWith('ord-demo-')) {
-      order.value.status = 'completed';
-      order.value.paymentStatus = 'paid';
-      order.value.statusHistories = [
-        ...(order.value.statusHistories || []),
-        { id: `h-${Date.now()}`, newStatus: 'completed', createdAt: new Date().toISOString(), note: completionNote },
-      ];
-      syncOrderPatchToCustomerStorage({
-        id: order.value.id,
-        orderNumber: order.value.orderNumber,
-        status: order.value.status,
-        paymentStatus: order.value.paymentStatus,
-      });
+    const ok = await updateStatus('completed', completionNote, { completionNotes: completionNote });
+    if (ok) {
       isGoSendSheetOpen.value = false;
-      toastStore.success(`Pesanan #${order.value.orderNumber} selesai`);
-      return;
     }
-    await updateStatus('completed', completionNote);
-    isGoSendSheetOpen.value = false;
   }
 
   function copyPhone(phone?: string) {
@@ -511,14 +461,57 @@ export function useAdminOrderDetail() {
     }
   }
 
+  function handleForegroundSync() {
+    const now = Date.now();
+    if (now - lastForegroundSyncAt < 1500) return;
+    lastForegroundSyncAt = now;
+    if (order.value) {
+      void loadOrderDetail({ silent: true });
+    }
+  }
+
+  function handleVisibilityChange() {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      handleForegroundSync();
+    }
+  }
+
   onMounted(() => {
-    fetchOrderDetail();
+    void loadOrderDetail();
+    unsubscribeAdminStream = subscribeAdminOrderStream((ev) => {
+      if (actionLoading.value !== null) return;
+      const currentNum = String(order.value?.orderNumber ?? '').trim().toUpperCase();
+      const targetNum = String(ev.orderNumber ?? '').trim().toUpperCase();
+      if (!currentNum || !targetNum || currentNum === targetNum) {
+        if (sseRefreshDebounceTimer !== null) {
+          clearTimeout(sseRefreshDebounceTimer);
+        }
+        sseRefreshDebounceTimer = setTimeout(() => {
+          sseRefreshDebounceTimer = null;
+          void loadOrderDetail({ silent: true });
+        }, 250);
+      }
+    });
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', handleForegroundSync);
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
   });
 
   onUnmounted(() => {
+    if (sseRefreshDebounceTimer !== null) {
+      clearTimeout(sseRefreshDebounceTimer);
+      sseRefreshDebounceTimer = null;
+    }
+    unsubscribeAdminStream?.();
+    unsubscribeAdminStream = null;
     detailAbortController?.abort();
     detailAbortController = null;
     if (copyOrderTimeout) clearTimeout(copyOrderTimeout);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('focus', handleForegroundSync);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    }
   });
 
   return {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import {
   ArrowLeft,
@@ -11,7 +11,6 @@ import {
   Loader2,
   Pin,
   ReceiptText,
-  RefreshCw,
   Tag,
 } from 'lucide-vue-next';
 import {
@@ -26,7 +25,7 @@ import {
   inspectWebPushStatus,
   type WebPushStatus,
 } from '@/utils/webPush';
-import { safeFormatDateWib, safeFormatTimeWib } from '@/utils/orderHelper';
+import { safeFormatDateWib } from '@/utils/orderHelper';
 
 const router = useRouter();
 const notificationStore = useNotificationStore();
@@ -56,18 +55,41 @@ function handleGoBack() {
   }
 }
 
+function isSafeInternalPath(path: string | null | undefined): path is string {
+  if (typeof path !== 'string') return false;
+  const trimmed = path.trim();
+  return (
+    trimmed.startsWith('/') &&
+    !trimmed.startsWith('//') &&
+    !trimmed.includes('\\') &&
+    !/[\u0000-\u001f\u007f]/.test(trimmed)
+  );
+}
+
 function formatNotifTimestamp(iso: string): string {
-  const datePart = safeFormatDateWib(iso);
-  const timePart = safeFormatTimeWib(iso);
-  if (datePart && timePart) return `${datePart} • ${timePart}`;
-  return datePart || timePart || '';
+  const parsed = new Date(iso).getTime();
+  if (!Number.isNaN(parsed)) {
+    const diffMs = Date.now() - parsed;
+    if (diffMs >= 0) {
+      const diffMinutes = Math.floor(diffMs / 60_000);
+      if (diffMinutes < 1) return 'Baru saja';
+      if (diffMinutes < 60) return `${diffMinutes} mnt lalu`;
+      const diffHours = Math.floor(diffMinutes / 60);
+      if (diffHours < 24) return `${diffHours} jam lalu`;
+    }
+  }
+  return safeFormatDateWib(iso) || '';
 }
 
 function handleOpenItem(item: GuestNotificationViewItem) {
   notificationStore.markAsRead(item.id);
-  if (item.targetPath && item.targetPath.startsWith('/') && !item.targetPath.startsWith('//')) {
-    router.push(item.targetPath);
+  if (isSafeInternalPath(item.targetPath)) {
+    router.push(item.targetPath.trim());
   }
+}
+
+function handleWindowFocus(): void {
+  void notificationStore.syncGuestNotifications(false);
 }
 
 async function handleEnablePush() {
@@ -110,9 +132,14 @@ async function handleDisablePush() {
 }
 
 onMounted(async () => {
+  window.addEventListener('focus', handleWindowFocus);
   void notificationStore.syncGuestNotifications(true);
   const inspected = await inspectWebPushStatus();
   pushStatus.value = inspected.status;
+});
+
+onUnmounted(() => {
+  window.removeEventListener('focus', handleWindowFocus);
 });
 </script>
 
@@ -125,7 +152,7 @@ onMounted(async () => {
       <button
         type="button"
         @click="handleGoBack"
-        class="h-10 px-3 rounded-full bg-white border border-gray-200/90 text-xs font-bold text-gray-700 flex items-center gap-1.5 hover:bg-gray-50 active:scale-95 transition-[background-color,border-color,color,transform] duration-150 cursor-pointer shadow-2xs shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
+        class="h-11 px-3.5 rounded-full bg-white border border-gray-200/90 text-xs font-bold text-gray-700 flex items-center gap-1.5 hover:bg-gray-50 active:scale-95 transition-[background-color,border-color,color,transform] duration-150 cursor-pointer shadow-2xs shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
       >
         <ArrowLeft class="h-3.5 w-3.5" aria-hidden="true" />
         <span>Kembali</span>
@@ -135,26 +162,14 @@ onMounted(async () => {
         Notifikasi
       </h1>
 
-      <button
-        type="button"
-        :disabled="notificationStore.isLoading"
-        @click="notificationStore.syncGuestNotifications(true)"
-        class="h-10 w-10 rounded-full bg-white border border-gray-200/90 text-gray-700 flex items-center justify-center hover:bg-gray-50 active:scale-95 transition-[background-color,transform] duration-150 cursor-pointer shrink-0 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
-        aria-label="Muat ulang notifikasi"
-      >
-        <RefreshCw
-          class="h-4 w-4"
-          :class="notificationStore.isLoading ? 'animate-spin' : ''"
-          aria-hidden="true"
-        />
-      </button>
+      <div class="w-[88px] shrink-0" aria-hidden="true" />
     </header>
 
     <!-- 2. DUA TAB ALA ALFAGIFT (PROMO & INFO) -->
     <div
       role="tablist"
       aria-label="Kategori notifikasi"
-      class="sticky top-[65px] z-30 bg-white border-b border-[#DFE7E1] grid grid-cols-2"
+      class="sticky top-[69px] z-30 bg-white border-b border-[#DFE7E1] grid grid-cols-2"
     >
       <button
         type="button"
@@ -224,7 +239,7 @@ onMounted(async () => {
           type="button"
           :disabled="isTogglingPush"
           @click="handleEnablePush"
-          class="h-10 px-3.5 rounded-xl bg-[#0F3822] text-white text-xs font-extrabold shrink-0 inline-flex items-center gap-1.5 hover:bg-[#14472C] disabled:opacity-60 transition-[background-color,opacity] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#0F3822]"
+          class="h-11 px-3.5 rounded-xl bg-[#0F3822] text-white text-xs font-extrabold shrink-0 inline-flex items-center gap-1.5 hover:bg-[#174E31] disabled:opacity-60 transition-[background-color,opacity] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#0F3822]"
         >
           <Loader2 v-if="isTogglingPush" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
           <span>Aktifkan</span>
@@ -245,7 +260,7 @@ onMounted(async () => {
           type="button"
           :disabled="isTogglingPush"
           @click="handleDisablePush"
-          class="text-[11px] font-bold text-emerald-800 underline hover:text-emerald-950 shrink-0 cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 rounded px-1"
+          class="relative after:absolute after:-inset-2 text-[11px] font-bold text-emerald-800 underline hover:text-emerald-950 shrink-0 cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 rounded px-1"
         >
           Nonaktifkan
         </button>
@@ -286,10 +301,10 @@ onMounted(async () => {
           v-if="activeTabUnread > 0"
           type="button"
           @click="notificationStore.markAllAsRead(activeTab)"
-          class="inline-flex items-center gap-1 text-[11px] font-bold text-[#0F3822] hover:underline cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822] rounded px-1"
+          class="relative after:absolute after:-inset-2 inline-flex items-center gap-1 text-[11px] font-bold text-[#0F3822] hover:underline cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822] rounded px-1"
         >
           <CheckCheck class="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Tandai Dibaca</span>
+          <span>{{ activeTab === 'promo' ? 'Tandai Promo Dibaca' : 'Tandai Info Dibaca' }}</span>
         </button>
       </div>
 
@@ -328,8 +343,18 @@ onMounted(async () => {
         <article
           v-for="item in activeItems"
           :key="item.id"
-          class="rounded-2xl bg-white border overflow-hidden shadow-2xs transition-[border-color,background-color] duration-150"
-          :class="item.read ? 'border-gray-200/80' : 'border-[#0F3822]/30 bg-[#FAFDFB]'"
+          :role="isSafeInternalPath(item.targetPath) ? 'link' : !item.read ? 'button' : undefined"
+          :tabindex="isSafeInternalPath(item.targetPath) || !item.read ? 0 : undefined"
+          @click="(isSafeInternalPath(item.targetPath) || !item.read) && handleOpenItem(item)"
+          @keydown.enter.prevent="(isSafeInternalPath(item.targetPath) || !item.read) && handleOpenItem(item)"
+          @keydown.space.prevent="(isSafeInternalPath(item.targetPath) || !item.read) && handleOpenItem(item)"
+          class="rounded-2xl bg-white border overflow-hidden shadow-2xs transition-[border-color,background-color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
+          :class="[
+            item.read ? 'border-gray-200/80' : 'border-[#0F3822]/30 bg-[#FAFDFB]',
+            isSafeInternalPath(item.targetPath) || !item.read
+              ? 'cursor-pointer hover:border-[#0F3822]/40 active:scale-[0.99]'
+              : '',
+          ]"
         >
           <img
             v-if="item.imageUrl"
@@ -353,10 +378,23 @@ onMounted(async () => {
                 </span>
                 <span
                   v-if="item.audience === 'guest_order'"
-                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-[10px] font-extrabold"
+                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EEF5F0] text-[#0F3822] text-[10px] font-extrabold"
                 >
                   <ReceiptText class="h-3 w-3" aria-hidden="true" />
                   <span>Status Pesanan</span>
+                </span>
+                <span
+                  v-else
+                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold border"
+                  :class="
+                    item.category === 'promo'
+                      ? 'bg-amber-50 text-amber-800 border-amber-200/70'
+                      : 'bg-slate-100 text-slate-700 border-slate-200/70'
+                  "
+                >
+                  <Tag v-if="item.category === 'promo'" class="h-3 w-3" aria-hidden="true" />
+                  <Info v-else class="h-3 w-3" aria-hidden="true" />
+                  <span>{{ item.category === 'promo' ? 'Promo' : 'Info' }}</span>
                 </span>
                 <span
                   v-if="!item.read"
@@ -379,24 +417,14 @@ onMounted(async () => {
               </p>
             </div>
 
-            <div class="pt-1 flex items-center justify-between gap-2">
-              <button
-                v-if="item.targetPath"
-                type="button"
-                @click="handleOpenItem(item)"
-                class="h-9 px-3 rounded-xl bg-[#0F3822] text-white text-[11px] font-extrabold inline-flex items-center gap-1.5 hover:bg-[#14472C] transition-[background-color] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
-              >
+            <div
+              v-if="isSafeInternalPath(item.targetPath)"
+              class="pt-1 flex items-center justify-between gap-2"
+            >
+              <span class="text-xs font-bold text-[#0F3822] inline-flex items-center gap-1">
                 <span>{{ item.category === 'promo' ? 'Lihat Promo' : 'Lihat Detail' }}</span>
                 <ArrowRight class="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-              <button
-                v-else-if="!item.read"
-                type="button"
-                @click="notificationStore.markAsRead(item.id)"
-                class="text-[11px] font-bold text-[#0F3822] hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822] rounded px-1"
-              >
-                Tandai sudah dibaca
-              </button>
+              </span>
             </div>
           </div>
         </article>

@@ -73,8 +73,8 @@ function handleRejectClick() {
     :open="open"
     title="Verifikasi Pembayaran"
     :description="`#${order?.orderNumber ?? ''} • ${order?.customerName ?? ''}`"
-    max-height-class="max-h-[88vh]"
-    content-class="p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+    max-height-class="max-h-[90dvh]"
+    content-class="p-5"
     @update:open="emit('update:open', $event)"
   >
     <template #header="{ close }">
@@ -95,7 +95,7 @@ function handleRejectClick() {
           type="button"
           @click="close"
           aria-label="Tutup verifikasi pembayaran"
-          class="h-8 w-8 rounded-full bg-gray-100 text-gray-500 flex items-center justify-center hover:bg-gray-200 transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
+          class="relative after:content-[''] after:absolute after:-inset-1.5 h-8 w-8 rounded-full bg-gray-100 text-gray-500 flex items-center justify-center hover:bg-gray-200 transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
         >
           <X class="h-4 w-4" />
         </button>
@@ -160,13 +160,13 @@ function handleRejectClick() {
         <label for="payment-reject-reason" class="block text-xs font-bold text-rose-900">
           Alasan Penolakan / Pembatalan
         </label>
-        <div class="flex flex-wrap gap-1.5">
+        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar -mx-1 px-1 pb-0.5">
           <button
             v-for="preset in PAYMENT_REJECT_REASONS"
             :key="preset"
             type="button"
             @click="rejectReason = preset"
-            class="px-2.5 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer"
+            class="whitespace-nowrap shrink-0 min-h-8 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer"
             :class="
               rejectReason === preset
                 ? 'bg-rose-700 text-white border-rose-700'
@@ -199,8 +199,9 @@ function handleRejectClick() {
         </button>
         <button
           type="button"
+          :disabled="confirmLoading"
           @click="handleRejectClick"
-          class="w-full h-10 rounded-full border border-rose-200 bg-rose-50 text-rose-700 text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-rose-100 transition cursor-pointer"
+          class="w-full h-10 rounded-full border border-rose-200 bg-rose-50 text-rose-700 text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-rose-100 transition disabled:opacity-60 cursor-pointer"
         >
           <X class="h-3.5 w-3.5" />
           <span>{{ inlineReject && showRejectForm ? 'Konfirmasi Tolak & Batalkan Order' : 'Tolak / Batalkan Order' }}</span>

@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { AlertCircle, Check, Coffee, Info, Loader2, RefreshCw, Trash2, X } from 'lucide-vue-next';
-import { ApiError, formatRupiah, request } from '@/api/client';
+import { ApiError, formatRupiah } from '@/api/client';
 import BottomSheet from '@/components/BottomSheet.vue';
 import StaffPageHeader from '@/components/StaffPageHeader.vue';
 import ProductAddonGroupSheet from '@/components/admin/product-form/ProductAddonGroupSheet.vue';
@@ -24,7 +24,7 @@ import {
   deleteAdminProduct,
   fetchAdminCategories,
   fetchAdminProductById,
-  fetchAdminProducts,
+  fetchAdminProductCount,
   isUuid,
   saveAdminProductFull,
   type V2AddonDisplayType,
@@ -58,7 +58,6 @@ const isDeleting = ref(false);
 const existingProduct = ref<V2CatalogProduct | null>(null);
 
 const categories = ref<V2CatalogCategory[]>([]);
-const poBatches = ref<Array<{ id: string; name: string }>>([]);
 const isSlugManual = ref(false);
 const validationError = ref<string | null>(null);
 
@@ -66,7 +65,6 @@ const validationError = ref<string | null>(null);
 const name = ref('');
 const slug = ref('');
 const categoryId = ref<string | null>(null);
-const poBatchId = ref<string | null>(null);
 const description = ref('');
 const imagePath = ref('');
 const sortOrder = ref<number>(0);
@@ -77,15 +75,12 @@ const tag = ref('');
 const prepTime = ref('');
 const nutritionNote = ref('');
 
-// Harga, ketersediaan, dan pre-order
+// Harga & ketersediaan
 const priceInput = ref<string>('0');
 const hasDiscountPrice = ref<boolean>(false);
 const originalPriceInput = ref<string>('');
 const isAvailable = ref(true);
 const isActive = ref(true);
-const isPreorder = ref(false);
-const preorderLeadDays = ref<number>(1);
-const preorderNote = ref('');
 
 // Varian & Grup Addon
 const variants = ref<V2ProductVariant[]>([]);
@@ -142,7 +137,6 @@ function hydrateFormFromProduct(existing: V2CatalogProduct) {
   slug.value = existing.slug;
   isSlugManual.value = true;
   categoryId.value = existing.categoryId;
-  poBatchId.value = existing.poBatchId ?? null;
   description.value = existing.description || '';
   imagePath.value = existing.imagePath || '';
   sortOrder.value = existing.sortOrder ?? 0;
@@ -160,9 +154,6 @@ function hydrateFormFromProduct(existing: V2CatalogProduct) {
       : '';
   isAvailable.value = existing.isAvailable;
   isActive.value = existing.isActive;
-  isPreorder.value = existing.isPreorder;
-  preorderLeadDays.value = existing.preorderLeadDays || 1;
-  preorderNote.value = existing.preorderNote || '';
 
   variants.value = (existing.variants || []).map((v) => ({
     ...v,
@@ -190,41 +181,31 @@ async function loadFormData() {
   notFound.value = false;
 
   try {
-    const fetchPoBatchesSafe = () =>
-      request<Array<{ id: string; name: string }>>('/admin/preorder/batches')
-        .then((rows) => (Array.isArray(rows) ? rows.map((b) => ({ id: b.id, name: b.name })) : []))
-        .catch(() => []);
-
     if (productId.value) {
       if (!isUuid(productId.value)) {
         notFound.value = true;
         return;
       }
 
-      const [cats, existing, batches] = await Promise.all([
+      const [cats, existing] = await Promise.all([
         fetchAdminCategories(),
         fetchAdminProductById(productId.value),
-        fetchPoBatchesSafe(),
       ]);
       categories.value = cats;
-      poBatches.value = batches;
       existingProduct.value = existing;
       hydrateFormFromProduct(existing);
     } else {
-      const [cats, allProducts, batches] = await Promise.all([
+      const [cats, totalProducts] = await Promise.all([
         fetchAdminCategories(),
-        fetchAdminProducts(),
-        fetchPoBatchesSafe(),
+        fetchAdminProductCount(),
       ]);
       categories.value = cats;
-      poBatches.value = batches;
       existingProduct.value = null;
 
       if (cats.length > 0 && !categoryId.value) {
         categoryId.value = cats[0].id;
       }
-      const maxOrder = allProducts.reduce((acc, p) => Math.max(acc, p.sortOrder || 0), 0);
-      sortOrder.value = maxOrder + 1;
+      sortOrder.value = totalProducts + 1;
     }
   } catch (err) {
     if (err instanceof ApiError && err.statusCode === 404) {
@@ -347,7 +328,7 @@ function handleDeleteGroup() {
 
 // --- Simpan & Hapus Menu ---
 async function handleSubmit() {
-  if (isSaving.value) return;
+  if (isSaving.value || isDeleting.value) return;
   validationError.value = null;
 
   const trimmedName = name.value.trim();
@@ -381,12 +362,6 @@ async function handleSubmit() {
       return;
     }
     finalOriginalPrice = orig;
-  }
-
-  if (isPreorder.value && (!Number.isFinite(Number(preorderLeadDays.value)) || Number(preorderLeadDays.value) < 1)) {
-    validationError.value = 'Lead time pre-order minimal 1 hari.';
-    toastStore.error(validationError.value);
-    return;
   }
 
   const seenVariantNames = new Set<string>();
@@ -489,7 +464,7 @@ async function handleSubmit() {
     await saveAdminProductFull(
       {
         categoryId: categoryId.value || null,
-        poBatchId: isPreorder.value ? poBatchId.value || null : null,
+        poBatchId: null,
         name: trimmedName,
         slug: resolvedSlug,
         description: description.value.trim(),
@@ -498,9 +473,9 @@ async function handleSubmit() {
         originalPrice: finalOriginalPrice,
         isAvailable: isAvailable.value,
         isActive: isActive.value,
-        isPreorder: isPreorder.value,
-        preorderLeadDays: isPreorder.value ? Math.max(1, Math.floor(Number(preorderLeadDays.value) || 1)) : 1,
-        preorderNote: isPreorder.value ? preorderNote.value.trim() || null : null,
+        isPreorder: false,
+        preorderLeadDays: 1,
+        preorderNote: null,
         sortOrder: Math.max(0, Math.floor(Number(sortOrder.value) || 0)),
         badge: badge.value.trim() || null,
         tag: tag.value.trim() || null,
@@ -524,7 +499,7 @@ async function handleSubmit() {
 }
 
 async function handleConfirmDelete() {
-  if (!productId.value || isDeleting.value) return;
+  if (!productId.value || isDeleting.value || isSaving.value) return;
   isDeleting.value = true;
   try {
     const res = await deleteAdminProduct(productId.value);
@@ -670,11 +645,6 @@ async function handleConfirmDelete() {
         v-model:original-price-input="originalPriceInput"
         v-model:is-available="isAvailable"
         v-model:is-active="isActive"
-        v-model:is-preorder="isPreorder"
-        v-model:preorder-lead-days="preorderLeadDays"
-        v-model:preorder-note="preorderNote"
-        v-model:po-batch-id="poBatchId"
-        :po-batches="poBatches"
         :prep-time="prepTime"
         @open-prep-time="isPrepTimeSheetOpen = true"
       />
@@ -705,7 +675,7 @@ async function handleConfirmDelete() {
       </div>
       <button
         type="button"
-        :disabled="isSaving"
+        :disabled="isSaving || isDeleting"
         @click="handleSubmit"
         class="w-full h-11 rounded-full bg-[#0F3822] hover:bg-[#18492E] active:scale-[0.99] disabled:opacity-60 text-white text-xs font-bold shadow-sm transition-[transform,background-color] duration-150 inline-flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]/40"
       >
@@ -740,24 +710,20 @@ async function handleConfirmDelete() {
       v-model:open="isDeleteSheetOpen"
       title="Hapus Menu Ini?"
       :description="`Menu &quot;${name || 'ini'}&quot; akan dihapus permanen, atau diarsipkan bila sudah memiliki riwayat pesanan.`"
+      max-height-class="max-h-[90dvh]"
       content-class="p-5"
-      :hide-handle="true"
     >
-      <div class="space-y-4">
-        <div class="mx-auto h-1.5 w-12 rounded-full bg-gray-200" aria-hidden="true" />
-        <div class="space-y-1.5">
-          <p class="text-base font-black text-gray-900">Hapus Menu Ini?</p>
-          <p class="text-xs text-gray-500 leading-relaxed">
-            Menu "{{ name || 'ini' }}" akan dihapus permanen dari katalog. Jika sudah memiliki riwayat pesanan, menu akan otomatis diarsipkan agar data transaksi tetap aman.
-          </p>
-        </div>
+      <p class="text-xs text-gray-600 leading-relaxed">
+        Menu "{{ name || 'ini' }}" akan dihapus permanen dari katalog. Jika sudah memiliki riwayat pesanan, menu akan otomatis diarsipkan agar data transaksi tetap aman.
+      </p>
 
-        <div class="grid grid-cols-2 gap-2.5 pt-1">
+      <template #footer>
+        <div class="p-4 pb-[max(1rem,env(safe-area-inset-bottom))] grid grid-cols-2 gap-2.5">
           <button
             type="button"
             :disabled="isDeleting"
             @click="isDeleteSheetOpen = false"
-            class="h-11 rounded-full bg-gray-100 hover:bg-gray-200 disabled:opacity-50 text-xs font-bold text-gray-800 transition-colors duration-150 cursor-pointer"
+            class="h-11 rounded-full bg-gray-100 hover:bg-gray-200 disabled:opacity-50 text-xs font-bold text-gray-800 transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
           >
             Batal
           </button>
@@ -765,13 +731,13 @@ async function handleConfirmDelete() {
             type="button"
             :disabled="isDeleting"
             @click="handleConfirmDelete"
-            class="h-11 rounded-full bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold transition-colors duration-150 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            class="h-11 rounded-full bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold transition-colors duration-150 inline-flex items-center justify-center gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
           >
             <Loader2 v-if="isDeleting" class="w-3.5 h-3.5 animate-spin" />
             <span>{{ isDeleting ? 'Menghapus...' : 'Ya, Hapus Menu' }}</span>
           </button>
         </div>
-      </div>
+      </template>
     </BottomSheet>
 
     <!-- BOTTOMSHEET PILIH KATEGORI -->
@@ -779,7 +745,7 @@ async function handleConfirmDelete() {
       v-model:open="isCategorySheetOpen"
       title="Pilih Kategori"
       description="Kelompokkan menu agar mudah ditemukan pelanggan"
-      max-height-class="max-h-[82vh]"
+      max-height-class="max-h-[90dvh]"
       content-class="p-0"
       :hide-handle="true"
     >
@@ -797,7 +763,7 @@ async function handleConfirmDelete() {
               type="button"
               aria-label="Tutup pilihan kategori"
               @click="close"
-              class="h-8 w-8 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-600 flex items-center justify-center cursor-pointer"
+              class="relative after:content-[''] after:absolute after:-inset-1.5 h-8 w-8 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-600 flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
             >
               <X class="w-4 h-4" />
             </button>

@@ -154,4 +154,47 @@ describe('Structured Pricing Engine (ADR-013)', () => {
     assert.equal(points[2].outOfRange, true);
     assert.equal(points[2].normalFee, null);
   });
+
+  it('[BUG-2B-08] calculateStructuredFee fail-closed ({ available: false, outOfRange: true }) untuk distanceM NaN, Infinity, atau negatif', () => {
+    for (const badDistance of [Number.NaN, Number.POSITIVE_INFINITY, -100]) {
+      const flatRes = calculateStructuredFee({
+        pricingMode: 'flat',
+        pricingConfig: { flatFee: 5000 },
+        distanceM: badDistance,
+        maxDistanceM: 3000,
+      });
+      assert.equal(
+        flatRes.available,
+        false,
+        `flat mode harus available: false untuk distanceM=${String(badDistance)}`,
+      );
+      assert.equal(
+        flatRes.outOfRange,
+        true,
+        `flat mode harus outOfRange: true untuk distanceM=${String(badDistance)}`,
+      );
+
+      const perKmRes = calculateStructuredFee({
+        pricingMode: 'distance_base_per_km',
+        pricingConfig: {
+          baseFee: 5000,
+          includedDistanceM: 1000,
+          pricePerKm: 3000,
+          roundingIncrement: 1000,
+        },
+        distanceM: badDistance,
+        maxDistanceM: 3000,
+      });
+      assert.equal(
+        perKmRes.available,
+        false,
+        `distance_base_per_km harus available: false untuk distanceM=${String(badDistance)}`,
+      );
+      assert.equal(
+        perKmRes.outOfRange,
+        true,
+        `distance_base_per_km harus outOfRange: true untuk distanceM=${String(badDistance)}`,
+      );
+    }
+  });
 });

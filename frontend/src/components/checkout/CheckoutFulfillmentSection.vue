@@ -54,6 +54,7 @@ const props = defineProps<{
   guestAddressNote: string;
   timingMode: 'asap' | 'scheduled';
   scheduledSummaryLabel: string;
+  allowScheduled?: boolean;
   pickupPrepMinutes?: number;
   outletBranchName?: string;
   outletAddress?: string;
@@ -331,6 +332,7 @@ function onMethodCardClick(method: AvailableQuoteShippingMethod) {
     <!-- 1-Line Row Waktu Pemenuhan -->
     <div :class="orderType === 'delivery' ? 'border-b border-gray-100 pb-3' : ''">
       <button
+        v-if="allowScheduled !== false"
         type="button"
         @click="emit('open-schedule')"
         class="w-full min-h-[44px] flex items-center justify-between gap-2 cursor-pointer text-left group rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
@@ -352,6 +354,20 @@ function onMethodCardClick(method: AvailableQuoteShippingMethod) {
         </div>
         <ChevronRight class="h-4 w-4 text-gray-400 shrink-0" aria-hidden="true" />
       </button>
+      <div
+        v-else
+        class="w-full min-h-[44px] flex items-center gap-2.5 text-left"
+      >
+        <Clock class="h-4 w-4 text-[#0F3822] shrink-0" aria-hidden="true" />
+        <div class="min-w-0">
+          <p class="text-xs font-bold text-gray-900">
+            {{ orderType === 'delivery' ? 'Kirim Langsung' : 'Siapkan Sekarang' }}
+          </p>
+          <p class="text-[11px] font-medium text-gray-500">
+            Langsung disiapkan dapur setelah konfirmasi
+          </p>
+        </div>
+      </div>
     </div>
 
     <div v-if="orderType === 'delivery'" class="space-y-2">
@@ -382,7 +398,7 @@ function onMethodCardClick(method: AvailableQuoteShippingMethod) {
             @click.stop="onMethodCardClick(method)"
             class="w-full p-3.5 rounded-xl border flex items-center justify-between gap-3 text-left transition-[background-color,border-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
             :class="!method.available
-              ? 'bg-gray-50 border-gray-200 text-gray-400 opacity-60 cursor-pointer hover:bg-gray-100/80'
+              ? 'bg-gray-50 border-gray-200 text-gray-500 opacity-75 cursor-pointer hover:bg-gray-100/80'
               : selectedDeliveryType === method.code
                 ? 'bg-[#F0F5F2] border-[#0F3822] ring-1 ring-inset ring-[#0F3822] cursor-pointer'
                 : 'bg-white border-gray-200 hover:bg-gray-50 cursor-pointer'"
@@ -422,13 +438,13 @@ function onMethodCardClick(method: AvailableQuoteShippingMethod) {
               </div>
               <p
                 class="text-[11px] font-medium tabular-nums leading-snug"
-                :class="!method.available ? 'text-gray-400' : 'text-gray-500'"
+                :class="!method.available ? 'text-gray-500' : 'text-gray-500'"
               >
                 {{
                   !method.available
                     ? (!hasDeliveryPin
                         ? 'Tandai pin lokasi untuk lihat ongkir'
-                        : (method.outOfRange ? 'Di luar jangkauan' : 'Tidak tersedia'))
+                        : (method.reason || (method.outOfRange ? 'Di luar jangkauan' : 'Tidak tersedia')))
                     : method.matchedTierLabel
                       ? method.matchedTierLabel
                       : method.maxDistanceM

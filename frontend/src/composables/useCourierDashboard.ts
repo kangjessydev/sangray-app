@@ -1,5 +1,10 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { ApiError, formatRupiah, request } from '@/api/client';
+import {
+  isAdminStreamConnected,
+  stopAdminOrderStream,
+  subscribeAdminOrderStream,
+} from '@/composables/useAdminOrderStream';
 import { useAuthStore } from '@/stores/auth';
 import { useToastStore } from '@/stores/toast';
 import {
@@ -10,9 +15,11 @@ import {
 } from '@/utils/adminOrderHelpers';
 import { safeParseDate } from '@/utils/orderHelper';
 import {
+  fetchOperationalSettingsFromApi,
   loadDeliveryOperations,
   loadNotificationSettings,
   playNotificationBeep,
+  subscribeOperationalSettingsUpdated,
 } from '@/utils/operationalStorage';
 
 export const QUICK_RECEIVER_CHIPS = [
@@ -37,6 +44,14 @@ function isAbortError(err: unknown): boolean {
 function toSafeNumber(val: unknown): number {
   const num = Number(val);
   return Number.isFinite(num) ? num : 0;
+}
+
+export function needsCodCollection(order: any): boolean {
+  return (
+    isPayOnFulfillmentOrder(order) &&
+    order?.paymentStatus !== 'paid' &&
+    toSafeNumber(order?.totalAmount) > 0
+  );
 }
 
 export function formatDistanceKm(meters: unknown): string | null {
@@ -97,6 +112,8 @@ export function useCourierDashboard() {
   const showPreparingOrders = ref(false);
   const expandedItemsMap = ref<Record<string, boolean>>({});
   let autoRefreshTimer: number | null = null;
+  let streamDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let unsubscribeAdminStream: (() => void) | null = null;
   let courierAbortController: AbortController | null = null;
   let pollingStoppedDueToAuth = false;
 
@@ -104,6 +121,15 @@ export function useCourierDashboard() {
     if (autoRefreshTimer !== null) {
       window.clearInterval(autoRefreshTimer);
       autoRefreshTimer = null;
+    }
+    if (streamDebounceTimer !== null) {
+      clearTimeout(streamDebounceTimer);
+      streamDebounceTimer = null;
+    }
+    unsubscribeAdminStream?.();
+    unsubscribeAdminStream = null;
+    if (pollingStoppedDueToAuth) {
+      stopAdminOrderStream();
     }
     courierAbortController?.abort();
     courierAbortController = null;
@@ -114,6 +140,7 @@ export function useCourierDashboard() {
   const initialNotifSettings = loadNotificationSettings();
 
   const isCourierOnline = ref(initialDeliveryOps.isCafeCourierOnline);
+  const courierOfflineReason = ref(initialDeliveryOps.cafeCourierOfflineReason?.trim() || '');
   const activeDeliverySlots = ref<string[]>(initialDeliveryOps.courierActiveSlots);
   const courierMaxDistanceKm = ref<number>(initialDeliveryOps.courierMaxDistanceKm);
   const soundEnabled = ref(initialNotifSettings.courierSoundEnabled);
@@ -122,10 +149,13 @@ export function useCourierDashboard() {
     const deliveryOps = loadDeliveryOperations();
     const notifSettings = loadNotificationSettings();
     isCourierOnline.value = deliveryOps.isCafeCourierOnline;
+    courierOfflineReason.value = deliveryOps.cafeCourierOfflineReason?.trim() || '';
     activeDeliverySlots.value = deliveryOps.courierActiveSlots;
     courierMaxDistanceKm.value = deliveryOps.courierMaxDistanceKm;
     soundEnabled.value = notifSettings.courierSoundEnabled;
   }
+
+  let unsubscribeOperationalSettings: (() => void) | null = null;
 
   const activeSlotSummaryLabel = computed(() => {
     if (activeDeliverySlots.value.length === 0) return 'Belum ada slot aktif';
@@ -291,7 +321,7 @@ export function useCourierDashboard() {
     () => readyAndDeliveringOrders.value.filter((o) => o.status === 'delivering').length,
   );
   const codSummary = computed(() => {
-    const codOrders = readyAndDeliveringOrders.value.filter((o) => isPayOnFulfillmentOrder(o));
+    const codOrders = readyAndDeliveringOrders.value.filter((o) => needsCodCollection(o));
     const total = codOrders.reduce((sum, o) => sum + toSafeNumber(o.totalAmount), 0);
     return { count: codOrders.length, total };
   });
@@ -319,35 +349,30 @@ export function useCourierDashboard() {
     note?: string,
     options?: { codCashConfirmed?: boolean },
   ) {
+    if (actionLoading.value) return;
+    if (!authStore.isAuthenticated) {
+      toastStore.error(
+        'Sesi berakhir',
+        'Silakan login kembali untuk memperbarui status pengantaran.',
+      );
+      return;
+    }
+
     actionLoading.value = `order-${orderId}`;
     try {
       const targetSnapshot = allCourierOrders.value.find((o) => o.id === orderId);
-      let serverUpdated: any = null;
-      if (authStore.isAuthenticated) {
-        const payload: Record<string, unknown> = { status: newStatus, note };
-        if (options?.codCashConfirmed) {
-          payload.codCashConfirmed = true;
-        }
-        serverUpdated = await request<any>(`/admin/orders/${encodeURIComponent(orderId)}/status`, {
+      const payload: Record<string, unknown> = { status: newStatus, note };
+      if (options?.codCashConfirmed) {
+        payload.codCashConfirmed = true;
+      }
+      const serverUpdated = await request<any>(
+        `/admin/orders/${encodeURIComponent(orderId)}/status`,
+        {
           method: 'PATCH',
           body: JSON.stringify(payload),
-        });
-        await fetchCourierOrders();
-      } else if (targetSnapshot) {
-        targetSnapshot.status = newStatus;
-        if (newStatus === 'completed' && options?.codCashConfirmed) {
-          targetSnapshot.paymentStatus = 'paid';
-        }
-        targetSnapshot.statusHistories = [
-          ...(targetSnapshot.statusHistories || []),
-          {
-            id: `h-${Date.now()}`,
-            newStatus,
-            note: note || (newStatus === 'completed' ? 'Pesanan selesai diantar' : 'Pengantaran dimulai'),
-            createdAt: new Date().toISOString(),
-          },
-        ];
-      }
+        },
+      );
+      await fetchCourierOrders();
 
       const updatedOrder = allCourierOrders.value.find((o) => o.id === orderId) ?? targetSnapshot;
       const resolvedStatus = serverUpdated?.status ?? updatedOrder?.status ?? newStatus;
@@ -413,13 +438,14 @@ export function useCourierDashboard() {
   async function copyText(text: string | undefined, label: string) {
     if (!text) return;
     try {
-      if (navigator.clipboard) {
-        await navigator.clipboard.writeText(text);
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard API tidak tersedia');
       }
+      await navigator.clipboard.writeText(text);
+      toastStore.copied(`${label} tersalin`);
     } catch {
-      // Fallback silent
+      toastStore.error('Gagal menyalin', `Tidak dapat menyalin ${label.toLowerCase()}.`);
     }
-    toastStore.copied(`${label} tersalin`);
   }
 
   function triggerWaModal(order: any) {
@@ -430,6 +456,10 @@ export function useCourierDashboard() {
   function sendWhatsApp(templateText: string) {
     if (!selectedOrderForWa.value) return;
     let clean = (selectedOrderForWa.value.customerPhone || '').replace(/[^0-9]/g, '');
+    if (!clean) {
+      toastStore.error('Nomor WhatsApp tidak tersedia');
+      return;
+    }
     if (clean.startsWith('0')) clean = '62' + clean.slice(1);
     window.open(
       `https://wa.me/${clean}?text=${encodeURIComponent(templateText)}`,
@@ -447,16 +477,25 @@ export function useCourierDashboard() {
   }
 
   function confirmCompleteOrder() {
-    if (!selectedOrderForComplete.value) return;
-    const isCod = isPayOnFulfillmentOrder(selectedOrderForComplete.value);
-    const codNote = isCod
+    if (!selectedOrderForComplete.value || actionLoading.value) return;
+    const requiresCodCash = needsCodCollection(selectedOrderForComplete.value);
+    if (requiresCodCash && !isCodCashReceived.value) {
+      toastStore.error(
+        'Konfirmasi COD wajib dicentang',
+        'Pastikan uang tunai COD sudah diterima lunas.',
+      );
+      return;
+    }
+    const codNote = requiresCodCash
       ? ` [Uang tunai COD ${formatRupiah(selectedOrderForComplete.value.totalAmount)} diterima lunas]`
       : '';
-    updateDeliveryStatus(
+    const cleanReceiverNote = receiverNote.value.trim().slice(0, 150) || 'Diterima pemesan langsung';
+    const fullNote = `Pesanan selesai diantar (${cleanReceiverNote})${codNote}`.slice(0, 255);
+    return updateDeliveryStatus(
       selectedOrderForComplete.value.id,
       'completed',
-      `Pesanan selesai diantar (${receiverNote.value})${codNote}`,
-      isCod && isCodCashReceived.value ? { codCashConfirmed: true } : undefined,
+      fullNote,
+      requiresCodCash && isCodCashReceived.value ? { codCashConfirmed: true } : undefined,
     );
   }
 
@@ -473,7 +512,23 @@ export function useCourierDashboard() {
 
   onMounted(() => {
     syncOperationalSettings();
+    void fetchOperationalSettingsFromApi().then(() => {
+      syncOperationalSettings();
+    });
+    unsubscribeOperationalSettings = subscribeOperationalSettingsUpdated(syncOperationalSettings);
     void fetchCourierOrders();
+    unsubscribeAdminStream = subscribeAdminOrderStream(() => {
+      if (pollingStoppedDueToAuth || !authStore.isAuthenticated) return;
+      if (streamDebounceTimer !== null) {
+        clearTimeout(streamDebounceTimer);
+      }
+      streamDebounceTimer = setTimeout(() => {
+        streamDebounceTimer = null;
+        if (!pollingStoppedDueToAuth && authStore.isAuthenticated) {
+          void fetchCourierOrders(true);
+        }
+      }, 250);
+    });
     window.addEventListener('focus', syncOperationalSettings);
     window.addEventListener('storage', syncOperationalSettings);
     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -482,6 +537,7 @@ export function useCourierDashboard() {
         stopPolling();
         return;
       }
+      if (isAdminStreamConnected.value) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (authStore.isAuthenticated) {
         void fetchCourierOrders(true);
@@ -490,6 +546,10 @@ export function useCourierDashboard() {
   });
 
   onUnmounted(() => {
+    if (unsubscribeOperationalSettings) {
+      unsubscribeOperationalSettings();
+      unsubscribeOperationalSettings = null;
+    }
     window.removeEventListener('focus', syncOperationalSettings);
     window.removeEventListener('storage', syncOperationalSettings);
     document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -505,6 +565,7 @@ export function useCourierDashboard() {
     showPreparingOrders,
     expandedItemsMap,
     isCourierOnline,
+    courierOfflineReason,
     courierMaxDistanceKm,
     activeSlotSummaryLabel,
     isWaSheetOpen,

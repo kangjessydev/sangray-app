@@ -3,11 +3,27 @@ import { registerUnauthorizedHandler } from '@/api/client';
 import { useAuthStore } from '@/stores/auth';
 
 export type StaffRole = 'ADMIN' | 'COURIER';
+export type BackendStaffRole = 'owner' | 'courier';
+
+export function resolveStaffUiRole(rawRole?: string, uiRole?: string): StaffRole | '' {
+  if (uiRole === 'ADMIN' || uiRole === 'COURIER') {
+    return uiRole;
+  }
+  const normalized = (rawRole || '').trim().toLowerCase();
+  if (normalized === 'owner') {
+    return 'ADMIN';
+  }
+  if (normalized === 'courier') {
+    return 'COURIER';
+  }
+  return '';
+}
 
 declare module 'vue-router' {
   interface RouteMeta {
     requiresStaff?: boolean;
     allowedRoles?: StaffRole[];
+    allowedStaffRoles?: BackendStaffRole[];
   }
 }
 
@@ -130,6 +146,11 @@ const router = createRouter({
       component: () => import('../views/InvoiceView.vue'),
     },
     {
+      path: '/antar/:token',
+      name: 'delivery-pass',
+      component: () => import('../views/DeliveryPassView.vue'),
+    },
+    {
       path: '/login',
       name: 'staff-login',
       component: () => import('../views/StaffLoginView.vue'),
@@ -188,19 +209,51 @@ const router = createRouter({
       path: '/admin/settings/schedule',
       name: 'admin-settings-schedule',
       component: () => import('../views/AdminScheduleSettingsView.vue'),
-      meta: { requiresStaff: true, allowedRoles: ['ADMIN'] },
+      meta: {
+        requiresStaff: true,
+        allowedRoles: ['ADMIN'],
+        allowedStaffRoles: ['owner'],
+      },
     },
     {
       path: '/admin/settings/shipping',
       name: 'admin-settings-shipping',
       component: () => import('../views/AdminShippingSettingsView.vue'),
-      meta: { requiresStaff: true, allowedRoles: ['ADMIN'] },
+      meta: {
+        requiresStaff: true,
+        allowedRoles: ['ADMIN'],
+        allowedStaffRoles: ['owner'],
+      },
     },
     {
       path: '/admin/settings/payments',
       name: 'admin-settings-payments',
       component: () => import('../views/AdminPaymentSettingsView.vue'),
-      meta: { requiresStaff: true, allowedRoles: ['ADMIN'] },
+      meta: {
+        requiresStaff: true,
+        allowedRoles: ['ADMIN'],
+        allowedStaffRoles: ['owner'],
+      },
+    },
+    {
+      path: '/admin/broadcasts',
+      name: 'admin-broadcasts',
+      component: () => import('../views/AdminBroadcastsView.vue'),
+      meta: {
+        requiresStaff: true,
+        allowedRoles: ['ADMIN'],
+        allowedStaffRoles: ['owner'],
+      },
+    },
+    {
+      path: '/admin/broadcasts/new',
+      name: 'admin-broadcasts-new',
+      component: () => import('../views/AdminBroadcastFormView.vue'),
+      meta: {
+        requiresStaff: true,
+        allowedRoles: ['ADMIN'],
+        allowedStaffRoles: ['owner'],
+      },
     },
     {
       path: '/kurir',
@@ -309,9 +362,11 @@ router.beforeEach(async (to) => {
     }
 
     if (authStore.isAuthenticated && authStore.adminUser) {
-      const rawRole = (authStore.adminUser.role || '').trim().toLowerCase();
-      const userUiRole: StaffRole =
-        authStore.adminUser.uiRole ?? (rawRole === 'courier' ? 'COURIER' : 'ADMIN');
+      const userUiRole = resolveStaffUiRole(authStore.adminUser.role, authStore.adminUser.uiRole);
+      if (!userUiRole) {
+        authStore.clearSession(true);
+        return true;
+      }
       return resolveAuthenticatedStaffRedirect(userUiRole, to.query.redirect);
     }
 
@@ -333,15 +388,25 @@ router.beforeEach(async (to) => {
   }
 
   const allowedRoles = to.meta.allowedRoles;
+  const allowedStaffRoles = to.meta.allowedStaffRoles;
   const rawRole = (authStore.adminUser?.role || '').trim().toLowerCase();
-  const userUiRole: StaffRole | '' =
-    authStore.adminUser?.uiRole ??
-    (rawRole === 'courier' ? 'COURIER' : rawRole ? 'ADMIN' : '');
+  const userUiRole = resolveStaffUiRole(rawRole, authStore.adminUser?.uiRole);
 
-  if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(userUiRole as StaffRole)) {
+  const isUiRoleAllowed =
+    !allowedRoles || allowedRoles.length === 0 || (Boolean(userUiRole) && allowedRoles.includes(userUiRole as StaffRole));
+  const isStaffRoleAllowed =
+    !allowedStaffRoles ||
+    allowedStaffRoles.length === 0 ||
+    allowedStaffRoles.includes(rawRole as BackendStaffRole);
+
+  if (!isUiRoleAllowed || !isStaffRoleAllowed) {
+    if (userUiRole === 'ADMIN') {
+      return { name: 'admin' };
+    }
     if (userUiRole === 'COURIER') {
       return { name: 'courier' };
     }
+    authStore.clearSession(true);
     return {
       name: 'staff-login',
       query: { redirect: to.fullPath },

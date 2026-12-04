@@ -26,7 +26,7 @@ import {
   parseDeliveryAddress,
   parseOrderNoteAndCod,
 } from '@/utils/adminOrderHelpers';
-import { formatDistanceKm } from '@/composables/useCourierDashboard';
+import { formatDistanceKm, needsCodCollection } from '@/composables/useCourierDashboard';
 
 defineProps<{
   order: any;
@@ -100,11 +100,12 @@ const emit = defineEmits<{
           <button
             v-if="order.customerPhone"
             type="button"
+            aria-label="Salin nomor HP pelanggan"
             @click="emit('copyText', order.customerPhone, 'Nomor HP')"
-            class="text-xs text-gray-500 hover:text-[#0F3822] flex items-center gap-1 cursor-pointer tabular-nums"
+            class="min-h-9 py-1 -my-1 px-1.5 -ml-1.5 rounded-lg text-xs font-medium text-gray-600 hover:text-[#0F3822] hover:bg-emerald-50/70 flex items-center gap-1.5 cursor-pointer tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
           >
             <span>{{ order.customerPhone }}</span>
-            <Copy class="h-3 w-3 text-gray-400" />
+            <Copy class="h-3.5 w-3.5 text-gray-500" aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -135,9 +136,9 @@ const emit = defineEmits<{
         <button
           type="button"
           @click="emit('openMaps', order)"
-          class="h-8 px-2.5 rounded-xl bg-white border border-gray-200 text-gray-800 text-[11px] font-bold flex items-center gap-1 hover:bg-gray-50 active:scale-95 transition cursor-pointer shrink-0 shadow-2xs"
+          class="min-h-10 px-3 rounded-xl bg-white border border-gray-200 text-gray-800 text-xs font-bold flex items-center gap-1.5 hover:bg-gray-50 active:scale-95 transition cursor-pointer shrink-0 shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
         >
-          <Navigation class="h-3 w-3 text-[#0F3822]" />
+          <Navigation class="h-3.5 w-3.5 text-[#0F3822]" aria-hidden="true" />
           <span>Maps</span>
         </button>
       </div>
@@ -149,7 +150,7 @@ const emit = defineEmits<{
           <span v-if="order.deliveryLandmark || parseDeliveryAddress(order.deliveryAddress).landmark">
             {{ order.deliveryLandmark || parseDeliveryAddress(order.deliveryAddress).landmark }}
           </span>
-          <span v-else class="text-gray-400 italic">Belum dicantumkan</span>
+          <span v-else class="text-gray-600 italic">Belum dicantumkan</span>
         </p>
       </div>
 
@@ -180,7 +181,7 @@ const emit = defineEmits<{
             <span class="font-medium text-gray-900">{{ item.productNameSnapshot }}</span>
             <p
               v-if="getItemCustomizationText(item)"
-              class="text-[11px] text-gray-400 mt-0.5 leading-tight"
+              class="text-[11px] text-gray-600 mt-0.5 leading-tight"
             >
               {{ getItemCustomizationText(item) }}
             </p>
@@ -207,7 +208,7 @@ const emit = defineEmits<{
               <span class="font-medium text-gray-900">{{ item.productNameSnapshot }}</span>
               <p
                 v-if="getItemCustomizationText(item)"
-                class="text-[11px] text-gray-400 mt-0.5 leading-tight"
+                class="text-[11px] text-gray-600 mt-0.5 leading-tight"
               >
                 {{ getItemCustomizationText(item) }}
               </p>
@@ -219,8 +220,9 @@ const emit = defineEmits<{
       <button
         v-if="(order.items?.length || 0) > 2"
         type="button"
+        :aria-expanded="isItemsExpanded"
         @click="emit('toggleExpandItems', order.id)"
-        class="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-[#0F3822] hover:underline cursor-pointer"
+        class="mt-2 inline-flex items-center gap-1 min-h-9 py-1.5 rounded-lg text-xs font-bold text-[#0F3822] hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
       >
         <span>{{ isItemsExpanded ? 'Sembunyikan item' : `+${order.items.length - 2} item lainnya` }}</span>
         <ChevronDown
@@ -232,7 +234,7 @@ const emit = defineEmits<{
 
     <!-- Status Pembayaran (COD Format Struk Mini vs LUNAS) -->
     <div
-      v-if="order.paymentMethodCodeSnapshot === 'cash'"
+      v-if="needsCodCollection(order)"
       class="rounded-2xl bg-amber-50/60 border border-amber-300/80 p-3.5 space-y-2"
     >
       <div class="flex items-center justify-between gap-2">
@@ -319,15 +321,15 @@ const emit = defineEmits<{
       </div>
     </div>
 
-    <!-- Baris Aksi 1 Baris: Ikon WA Hijau + Ikon Telepon + Tombol Utama Lega -->
+    <!-- Baris Aksi 1 Baris: Target Outdoor h-12 (48px) -->
     <div class="flex items-center gap-2 pt-0.5">
       <button
         type="button"
         @click="emit('triggerWa', order)"
         aria-label="WhatsApp pelanggan"
-        class="h-10 w-10 rounded-full border border-emerald-200 bg-emerald-50 text-[#25D366] flex items-center justify-center hover:bg-emerald-100 active:scale-95 transition cursor-pointer shrink-0"
+        class="h-12 w-12 rounded-full border border-emerald-200 bg-emerald-50 text-[#25D366] flex items-center justify-center hover:bg-emerald-100 active:scale-95 transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
       >
-        <svg viewBox="0 0 24 24" class="h-4 w-4 fill-current" aria-hidden="true">
+        <svg viewBox="0 0 24 24" class="h-5 w-5 fill-current" aria-hidden="true">
           <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91C21.95 6.45 17.5 2 12.04 2zm5.82 14.12c-.25.7-1.44 1.34-2 1.42-.52.08-1.18.11-1.9-.12-.44-.14-1-.33-1.72-.64-3.03-1.31-5-4.35-5.15-4.55-.15-.2-1.23-1.64-1.23-3.13 0-1.49.78-2.22 1.06-2.52.28-.3.61-.38.81-.38.2 0 .41.01.59.01.19 0 .44-.07.69.53.25.61.86 2.1.94 2.25.08.15.13.33.03.53-.1.2-.15.33-.3.5-.15.17-.32.38-.45.51-.15.15-.31.31-.13.62.18.3.79 1.31 1.7 2.12 1.17 1.04 2.15 1.36 2.46 1.51.3.15.48.13.66-.08.18-.2.76-.88.96-1.18.2-.3.4-.25.67-.15.28.1 1.75.83 2.05.98.3.15.5.23.57.35.08.13.08.73-.17 1.43z" />
         </svg>
       </button>
@@ -336,9 +338,9 @@ const emit = defineEmits<{
         type="button"
         @click="emit('callCustomer', order.customerPhone)"
         aria-label="Telepon pelanggan"
-        class="h-10 w-10 rounded-full border border-gray-200 bg-white text-gray-700 flex items-center justify-center hover:bg-gray-50 active:scale-95 transition cursor-pointer shrink-0"
+        class="h-12 w-12 rounded-full border border-gray-200 bg-white text-gray-700 flex items-center justify-center hover:bg-gray-50 active:scale-95 transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
       >
-        <Phone class="h-4 w-4" />
+        <Phone class="h-5 w-5" aria-hidden="true" />
       </button>
 
       <button
@@ -346,10 +348,10 @@ const emit = defineEmits<{
         type="button"
         @click="emit('startDelivery', order.id)"
         :disabled="isActionLoading"
-        class="flex-1 h-10 px-4 rounded-full bg-[#0F3822] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm hover:bg-[#18492E] active:scale-[0.98] transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
+        class="flex-1 h-12 px-4 rounded-full bg-[#0F3822] text-white text-sm font-extrabold flex items-center justify-center gap-1.5 shadow-sm hover:bg-[#18492E] active:scale-[0.98] transition cursor-pointer disabled:opacity-50 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#0F3822]"
       >
         <span>{{ isActionLoading ? 'Memproses...' : 'Mulai Antar' }}</span>
-        <ArrowRight class="h-3.5 w-3.5 shrink-0" />
+        <ArrowRight class="h-4 w-4 shrink-0" aria-hidden="true" />
       </button>
 
       <button
@@ -357,9 +359,9 @@ const emit = defineEmits<{
         type="button"
         @click="emit('triggerComplete', order)"
         :disabled="isActionLoading"
-        class="flex-1 h-10 px-4 rounded-full bg-[#C75A1F] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm hover:bg-[#B34D16] active:scale-[0.98] transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
+        class="flex-1 h-12 px-4 rounded-full bg-[#C75A1F] text-white text-sm font-extrabold flex items-center justify-center gap-1.5 shadow-sm hover:bg-[#B34D16] active:scale-[0.98] transition cursor-pointer disabled:opacity-50 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#C75A1F]"
       >
-        <CheckCircle2 class="h-3.5 w-3.5 shrink-0" />
+        <CheckCircle2 class="h-4 w-4 shrink-0" aria-hidden="true" />
         <span>Selesai</span>
       </button>
     </div>

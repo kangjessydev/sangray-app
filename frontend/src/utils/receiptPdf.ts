@@ -174,7 +174,7 @@ export async function downloadThermalReceiptPdf(params: ThermalReceiptPdfParams)
       y += Math.max(1, leftLines.length) * lh + 0.8;
     };
 
-    const addLabeledBlock = (labelRaw: string, bodyRaw: string, boldBody = false) => {
+    const addLabeledBlock = (labelRaw: string, bodyRaw: string, boldBody = false, mono = false) => {
       const bodyText = toPdfAscii(bodyRaw);
       if (!bodyText) return;
       active.setFont('helvetica', 'normal');
@@ -184,8 +184,8 @@ export async function downloadThermalReceiptPdf(params: ThermalReceiptPdfParams)
         active.text(toPdfAscii(labelRaw), MARGIN_X, y);
       }
       y += 3.3;
-      active.setFont('helvetica', boldBody ? 'bold' : 'normal');
-      active.setFontSize(8);
+      active.setFont(mono ? 'courier' : 'helvetica', boldBody ? 'bold' : 'normal');
+      active.setFontSize(mono ? 7.5 : 8);
       const lines = active.splitTextToSize(bodyText, CONTENT_WIDTH) as string[];
       if (draw) {
         active.setTextColor(17, 24, 39);
@@ -205,13 +205,18 @@ export async function downloadThermalReceiptPdf(params: ThermalReceiptPdfParams)
     // 2. Metadata Pesanan
     addKeyValueRow('No. Pesanan', `#${order.orderNumber || '-'}`, { boldRight: true, monoRight: true });
     if (params.activeToken) {
-      addKeyValueRow('Token Lacak', params.activeToken, { monoRight: true });
+      addLabeledBlock('Token Lacak', params.activeToken, false, true);
     }
     if (isPickupActive && pickupCode) {
       addKeyValueRow('Kode Ambil Kasir', pickupCode, { boldLeft: true, boldRight: true, monoRight: true });
     }
     addKeyValueRow('Tanggal', safeFormatDateWib(order.createdAt));
-    addKeyValueRow('Pemesan', `${order.customerName || 'Pelanggan'} (${order.customerPhone || '-'})`);
+    const customerLabel = `${order.customerName || 'Pelanggan'} (${order.customerPhone || '-'})`;
+    if (customerLabel.length > 24) {
+      addLabeledBlock('Pemesan', customerLabel);
+    } else {
+      addKeyValueRow('Pemesan', customerLabel);
+    }
     addKeyValueRow('Layanan', isPickup ? 'Ambil Sendiri' : 'Pesan Antar');
 
     if (!isPickup && params.parsedAddress.address) {

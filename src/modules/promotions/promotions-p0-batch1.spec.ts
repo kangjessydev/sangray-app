@@ -101,23 +101,17 @@ describe('Fase 1C Batch 1 — Promotions P0 & P1 Security/Integrity (Strict Red-
     assert.equal(resExit.totalDiscount, 10000n);
   });
 
-  it('[SEC-1C-01] AdminPromotionsController membatasi create/update/delete ke owner & manager saja', () => {
+  it('[SEC-1C-01] AdminPromotionsController hanya mengizinkan role owner (2-role architecture)', () => {
     const reflector = new Reflector();
-    const listRoles = reflector.getAllAndOverride<string[]>(ROLES_METADATA_KEY, [
-      AdminPromotionsController.prototype.listAll,
-      AdminPromotionsController,
-    ]);
-    assert.ok(listRoles.includes('staff'), 'staff tetap boleh membaca daftar promo');
-
-    for (const methodName of ['create', 'update', 'delete'] as const) {
+    for (const methodName of ['listAll', 'create', 'update', 'delete'] as const) {
       const roles = reflector.getAllAndOverride<string[]>(ROLES_METADATA_KEY, [
         AdminPromotionsController.prototype[methodName],
         AdminPromotionsController,
       ]);
       assert.deepEqual(
         roles,
-        ['owner', 'manager'],
-        `${methodName} wajib dibatasi ke ['owner', 'manager']`,
+        ['owner'],
+        `${methodName} wajib dibatasi eksklusif ke ['owner']`,
       );
     }
   });

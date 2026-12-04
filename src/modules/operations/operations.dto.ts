@@ -360,6 +360,7 @@ export const storeOperationsSettingsSchema = z
 export const deliveryOperationsSettingsSchema = z
   .object({
     isCafeCourierOnline: z.boolean().default(true),
+    cafeCourierOfflineReason: z.string().trim().max(250).default(''),
     courierMaxDistanceKm: z.number().positive('Batas jarak kurir kafe harus > 0 km').max(50).default(1),
     courierActiveSlots: z
       .array(z.string().trim().min(1).max(50))
@@ -529,6 +530,7 @@ export const DEFAULT_STORE_OPERATIONS: StoreOperationsSettingsDto = {
 
 export const DEFAULT_DELIVERY_OPERATIONS: DeliveryOperationsSettingsDto = {
   isCafeCourierOnline: true,
+  cafeCourierOfflineReason: '',
   courierMaxDistanceKm: 1,
   courierActiveSlots: ['instant', '13:00 - 15:00', '15:00 - 17:00'],
   cafeCourierStartTime: '09:00',
@@ -637,3 +639,12 @@ export function normalizePaymentChannelSettings(
       typeof raw.codEnabled === 'boolean' ? raw.codEnabled : DEFAULT_PAYMENT_CHANNELS.codEnabled,
   };
 }
+
+export const updateCourierStatusSchema = z
+  .object({
+    isCafeCourierOnline: z.boolean(),
+    offlineReason: z.string().trim().max(250).optional(),
+  })
+  .strict();
+
+export type UpdateCourierStatusDto = z.infer<typeof updateCourierStatusSchema>;

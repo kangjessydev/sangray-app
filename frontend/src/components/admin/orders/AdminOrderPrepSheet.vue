@@ -8,6 +8,7 @@ import {
   getAdminPaymentMethodText,
   getItemOptionsText,
   getServiceBadgeLabel,
+  isPayOnFulfillmentOrder,
   parseOrderNoteAndCod,
 } from '@/utils/adminOrderHelpers';
 
@@ -99,12 +100,8 @@ function handleReject() {
     :open="open"
     :title="sheetTitle"
     :description="sheetDescription"
-    max-height-class="max-h-[88vh]"
-    :content-class="
-      variant === 'accept'
-        ? 'p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]'
-        : 'p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]'
-    "
+    max-height-class="max-h-[90dvh]"
+    content-class="p-5"
     @update:open="emit('update:open', $event)"
   >
     <template v-if="variant === 'accept'" #header="{ close }">
@@ -149,7 +146,7 @@ function handleReject() {
         <div
           class="rounded-xl px-3 py-2 border flex flex-col gap-1"
           :class="
-            order.paymentMethodCodeSnapshot === 'cash' && order.paymentStatus !== 'paid'
+            isPayOnFulfillmentOrder(order) && order.paymentStatus !== 'paid'
               ? 'bg-amber-50/80 border-amber-200/80'
               : 'bg-emerald-50/80 border-emerald-200/80'
           "
@@ -158,18 +155,24 @@ function handleReject() {
             <span
               class="inline-flex items-center gap-1.5 font-extrabold"
               :class="
-                order.paymentMethodCodeSnapshot === 'cash' && order.paymentStatus !== 'paid'
+                isPayOnFulfillmentOrder(order) && order.paymentStatus !== 'paid'
                   ? 'text-amber-950'
                   : 'text-[#0F3822]'
               "
             >
               <Banknote
-                v-if="order.paymentMethodCodeSnapshot === 'cash'"
+                v-if="isPayOnFulfillmentOrder(order)"
                 class="h-3.5 w-3.5 text-[#C75A1F] shrink-0"
               />
               <ShieldCheck v-else class="h-3.5 w-3.5 text-[#0F3822] shrink-0" />
               <span>
-                {{ order.paymentStatus === 'paid' ? 'LUNAS' : 'COD' }} •
+                {{
+                  order.paymentStatus === 'paid'
+                    ? 'LUNAS'
+                    : isPayOnFulfillmentOrder(order)
+                      ? 'BAYAR DI TEMPAT'
+                      : 'BELUM LUNAS'
+                }} •
                 {{ getAdminPaymentMethodText(order.paymentMethodCodeSnapshot) }}
               </span>
             </span>
@@ -177,12 +180,12 @@ function handleReject() {
               {{ formatRupiah(order.totalAmount) }}
             </span>
           </div>
-          <template v-if="order.paymentMethodCodeSnapshot === 'cash'">
+          <template v-if="isPayOnFulfillmentOrder(order)">
             <div
               v-if="parsedNoteAndCod.isExactCash"
               class="text-[11px] font-semibold text-emerald-800 flex items-center justify-between"
             >
-              <span>Pembayaran COD</span>
+              <span>Pembayaran Tunai (Historis)</span>
               <span>Uang Pas</span>
             </div>
             <div
@@ -303,29 +306,13 @@ function handleReject() {
           </button>
         </div>
       </div>
-
-      <div class="flex gap-2.5 pt-2">
-        <button
-          type="button"
-          @click="emit('update:open', false)"
-          class="flex-1 h-11 rounded-full border border-gray-200 text-xs font-bold text-gray-700 hover:bg-gray-50 cursor-pointer"
-        >
-          Batal
-        </button>
-        <button
-          type="button"
-          :disabled="loading"
-          @click="handleConfirm"
-          class="flex-2 h-11 rounded-full bg-[#0F3822] hover:bg-[#18492E] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 disabled:opacity-60 cursor-pointer"
-        >
-          <Check class="h-4 w-4" />
-          <span>{{ loading ? 'Memproses...' : 'Mulai Siapkan Sekarang' }}</span>
-        </button>
-      </div>
     </div>
 
-    <template v-if="variant === 'accept'" #footer>
-      <div class="pt-3 border-t border-gray-100 space-y-2">
+    <template #footer>
+      <div
+        v-if="variant === 'accept'"
+        class="p-4 pb-[max(1rem,env(safe-area-inset-bottom))] space-y-2"
+      >
         <button
           type="button"
           :disabled="loading"
@@ -337,11 +324,34 @@ function handleReject() {
         </button>
         <button
           type="button"
+          :disabled="loading"
           @click="handleReject"
-          class="w-full h-10 rounded-full border border-rose-200 bg-rose-50 text-rose-700 text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-rose-100 transition cursor-pointer"
+          class="w-full h-10 rounded-full border border-rose-200 bg-rose-50 text-rose-700 text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-rose-100 transition disabled:opacity-60 cursor-pointer"
         >
           <X class="h-3.5 w-3.5" />
           <span>{{ showRejectForm ? 'Konfirmasi Tolak Pesanan' : 'Tolak / Stok Habis' }}</span>
+        </button>
+      </div>
+      <div
+        v-else
+        class="p-4 pb-[max(1rem,env(safe-area-inset-bottom))] flex gap-2.5"
+      >
+        <button
+          type="button"
+          :disabled="loading"
+          @click="emit('update:open', false)"
+          class="flex-1 h-11 rounded-full border border-gray-200 text-xs font-bold text-gray-700 hover:bg-gray-50 disabled:opacity-60 cursor-pointer"
+        >
+          Batal
+        </button>
+        <button
+          type="button"
+          :disabled="loading"
+          @click="handleConfirm"
+          class="flex-2 h-11 rounded-full bg-[#0F3822] hover:bg-[#18492E] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 disabled:opacity-60 cursor-pointer"
+        >
+          <Check class="h-4 w-4" />
+          <span>{{ loading ? 'Memproses...' : 'Mulai Siapkan Sekarang' }}</span>
         </button>
       </div>
     </template>

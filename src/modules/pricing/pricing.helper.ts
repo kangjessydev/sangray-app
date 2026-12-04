@@ -11,7 +11,11 @@ export function isTimeInOperatingRange(
   const cur = currentTimeHHmm.slice(0, 5);
   const start = startTime.slice(0, 5);
   const end = endTime.slice(0, 5);
-  return cur >= start && cur < end;
+  if (start === end) return false;
+  if (start < end) {
+    return cur >= start && cur < end;
+  }
+  return cur >= start || cur < end;
 }
 
 export function normalizeDeliverySettings(

@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import {
   ArrowRight,
   Check,
+  Image as ImageIcon,
+  Link2,
   Loader2,
   Search,
+  Trash2,
   Upload,
-  X,
 } from 'lucide-vue-next';
 import BottomSheet from '@/components/BottomSheet.vue';
 import DatePickerField from '@/components/DatePickerField.vue';
@@ -43,6 +45,24 @@ const emit = defineEmits<{
 }>();
 
 const bannerImageInputRef = ref<HTMLInputElement | null>(null);
+const showImageUrlInput = ref(false);
+const imageLoadError = ref(false);
+
+const manualImageUrl = computed({
+  get: () => (draft.value.imageUrl.startsWith('data:') ? '' : draft.value.imageUrl),
+  set: (val: string) => {
+    draft.value.imageUrl = val;
+    imageLoadError.value = false;
+  },
+});
+
+watch(
+  () => [props.open, props.editingBannerId] as const,
+  () => {
+    showImageUrlInput.value = false;
+    imageLoadError.value = false;
+  },
+);
 
 const availableVoucherPromos = computed(() =>
   props.promos.filter((p) => p.isActive),
@@ -52,11 +72,17 @@ function triggerBannerImageUpload(): void {
   bannerImageInputRef.value?.click();
 }
 
+function clearBannerImage(): void {
+  draft.value.imageUrl = '';
+  imageLoadError.value = false;
+}
+
 function handleBannerImageFileChange(event: Event): void {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
   input.value = '';
   if (!file) return;
+  imageLoadError.value = false;
   emit('upload-image', file);
 }
 </script>
@@ -182,26 +208,23 @@ function handleBannerImageFileChange(event: Event): void {
           />
         </div>
 
-        <!-- Gambar Banner (imageUrl: Upload WebP / URL https://) -->
+        <!-- Gambar Banner (Visual-First: Tap-to-Upload + Progressive URL) -->
         <div class="space-y-2">
-          <div class="flex items-center justify-between gap-2">
-            <label for="banner-image-url" class="block text-xs font-bold text-gray-700">
-              Gambar Banner (opsional)
-            </label>
-            <button
-              v-if="draft.imageUrl"
-              type="button"
-              @click="draft.imageUrl = ''"
-              class="text-[11px] font-bold text-rose-600 hover:text-rose-700 inline-flex items-center gap-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 rounded-md px-1"
-            >
-              <X class="w-3 h-3" />
-              <span>Hapus Gambar</span>
-            </button>
-          </div>
+          <label class="block text-xs font-bold text-gray-700">
+            Gambar Banner (opsional)
+          </label>
+
+          <input
+            ref="bannerImageInputRef"
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            class="hidden"
+            @change="handleBannerImageFileChange"
+          />
 
           <div
-            v-if="draft.imageUrl && isValidBannerImageInput(draft.imageUrl)"
-            class="rounded-2xl overflow-hidden border border-gray-200 bg-gray-100 aspect-[16/7] w-full"
+            v-if="draft.imageUrl && isValidBannerImageInput(draft.imageUrl) && !imageLoadError"
+            class="relative rounded-2xl overflow-hidden border border-gray-200 bg-gray-100 aspect-[16/7] w-full"
           >
             <img
               :src="draft.imageUrl"
@@ -209,38 +232,86 @@ function handleBannerImageFileChange(event: Event): void {
               width="640"
               height="280"
               class="w-full h-full object-cover"
+              @error="imageLoadError = true"
             />
+            <div class="absolute top-2.5 right-2.5 flex items-center gap-1.5">
+              <button
+                type="button"
+                :disabled="isCompressingImage"
+                @click="triggerBannerImageUpload"
+                class="h-8 px-3 rounded-full bg-black/60 hover:bg-black/75 active:scale-95 text-white text-[11px] font-bold inline-flex items-center gap-1.5 backdrop-blur-xs transition-[transform,background-color] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+              >
+                <Loader2 v-if="isCompressingImage" class="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                <Upload v-else class="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Ganti Foto</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Hapus gambar banner"
+                @click="clearBannerImage"
+                class="h-8 w-8 rounded-full bg-black/60 hover:bg-rose-600 active:scale-95 text-white flex items-center justify-center backdrop-blur-xs transition-[transform,background-color] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+              >
+                <Trash2 class="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
           </div>
 
-          <div class="flex items-center gap-2">
-            <input
-              ref="bannerImageInputRef"
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              class="hidden"
-              @change="handleBannerImageFileChange"
-            />
+          <button
+            v-else
+            type="button"
+            :disabled="isCompressingImage"
+            @click="triggerBannerImageUpload"
+            class="aspect-[16/7] w-full rounded-2xl border-2 border-dashed border-gray-200 bg-[#F7FAF8] hover:border-[#0F3822]/40 hover:bg-[#F3F7F4] active:scale-[0.99] flex flex-col items-center justify-center px-4 text-center space-y-1.5 transition-[transform,background-color,border-color] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]/40"
+          >
+            <div
+              class="w-10 h-10 rounded-2xl bg-white border border-gray-200/80 text-[#0F3822] flex items-center justify-center shadow-2xs"
+            >
+              <Loader2 v-if="isCompressingImage" class="w-5 h-5 animate-spin" aria-hidden="true" />
+              <ImageIcon v-else class="w-5 h-5" aria-hidden="true" />
+            </div>
+            <div class="space-y-0.5">
+              <p class="text-xs font-bold text-gray-800">
+                {{
+                  isCompressingImage
+                    ? 'Mengompres ke WebP...'
+                    : imageLoadError
+                      ? 'URL gambar gagal dimuat — ketuk untuk unggah'
+                      : 'Ketuk untuk unggah gambar banner'
+                }}
+              </p>
+              <p class="text-[11px] text-gray-500">
+                Otomatis resize &amp; konversi WebP ringan (SVG tidak diizinkan)
+              </p>
+            </div>
+          </button>
+
+          <div class="space-y-2">
             <button
               type="button"
-              :disabled="isCompressingImage"
-              @click="triggerBannerImageUpload"
-              class="h-11 px-3.5 rounded-2xl bg-[#F7FAF8] border border-gray-200 text-xs font-bold text-[#0F3822] hover:bg-emerald-50/70 inline-flex items-center gap-1.5 shrink-0 disabled:opacity-60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
+              @click="showImageUrlInput = !showImageUrlInput"
+              class="relative after:absolute after:-inset-2 text-[11px] font-bold text-[#0F3822] hover:underline inline-flex items-center gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822] rounded px-1"
             >
-              <Loader2 v-if="isCompressingImage" class="w-3.5 h-3.5 animate-spin" />
-              <Upload v-else class="w-3.5 h-3.5" />
-              <span>{{ isCompressingImage ? 'Mengompres...' : 'Upload Foto' }}</span>
+              <Link2 class="w-3.5 h-3.5" aria-hidden="true" />
+              <span>
+                {{
+                  showImageUrlInput
+                    ? 'Sembunyikan input link URL'
+                    : 'Atau tempel link gambar (URL)'
+                }}
+              </span>
             </button>
+
             <input
+              v-if="showImageUrlInput"
               id="banner-image-url"
-              v-model="draft.imageUrl"
+              v-model="manualImageUrl"
               type="text"
-              placeholder="atau tempel URL https://..."
-              class="min-w-0 flex-1 h-11 px-3.5 rounded-2xl border border-gray-200 bg-[#F7FAF8] text-xs text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#0F3822]/20 focus:border-[#0F3822] focus:bg-white"
+              inputmode="url"
+              placeholder="https://contoh.com/banner-promo.webp atau /banners/..."
+              aria-label="URL gambar banner"
+              class="w-full h-11 px-3.5 rounded-2xl border border-gray-200 bg-[#F7FAF8] text-xs font-semibold text-gray-900 placeholder:text-gray-400 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-[#0F3822]/20 focus:border-[#0F3822] focus:bg-white"
             />
           </div>
-          <p class="text-[11px] text-gray-500">
-            Format PNG, JPG, atau WEBP (otomatis dikompres ke WebP). SVG tidak diizinkan.
-          </p>
         </div>
 
         <div>
@@ -300,18 +371,6 @@ function handleBannerImageFileChange(event: Event): void {
             ]"
           >
             /menu
-          </button>
-          <button
-            type="button"
-            @click="emit('select-target-preset', '/preorder')"
-            :class="[
-              'px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors duration-150 cursor-pointer',
-              draft.targetPath === '/preorder'
-                ? 'bg-[#0F3822] text-white border-[#0F3822]'
-                : 'bg-[#F7FAF8] text-gray-700 border-gray-200 hover:bg-gray-100',
-            ]"
-          >
-            /preorder
           </button>
           <button
             type="button"
@@ -594,7 +653,7 @@ function handleBannerImageFileChange(event: Event): void {
         </button>
         <button
           type="button"
-          :disabled="isSaving"
+          :disabled="isSaving || isCompressingImage"
           @click="emit('submit')"
           class="flex-1 h-11 rounded-2xl bg-[#0F3822] text-white text-xs font-bold hover:bg-[#0b2a19] disabled:opacity-60 inline-flex items-center justify-center gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822] focus-visible:ring-offset-2"
         >

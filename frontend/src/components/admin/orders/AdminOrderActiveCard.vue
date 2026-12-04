@@ -23,6 +23,7 @@ import {
   getPaymentStatusLabel,
   getScheduleBadgeLabel,
   getServiceBadgeLabel,
+  isPayOnFulfillmentOrder,
   parseOrderNoteAndCod,
 } from '@/utils/adminOrderHelpers';
 import { isGoSendOrder } from '@/composables/useAdminOrders';
@@ -326,7 +327,7 @@ const primaryActionConfig = computed<
 
     <!-- Strip Pembayaran 1 Baris Utuh -->
     <div
-      v-if="order.paymentStatus !== 'paid' && order.paymentMethodCodeSnapshot !== 'cash'"
+      v-if="order.paymentStatus !== 'paid' && !isPayOnFulfillmentOrder(order)"
       class="rounded-2xl bg-rose-50/75 border border-rose-200/80 px-3.5 py-2.5 flex items-center justify-between gap-2"
     >
       <span class="inline-flex items-center gap-1.5 text-xs font-extrabold text-rose-800 min-w-0">
@@ -347,7 +348,7 @@ const primaryActionConfig = computed<
     </div>
 
     <div
-      v-else-if="order.paymentMethodCodeSnapshot === 'cash' && order.paymentStatus !== 'paid'"
+      v-else-if="isPayOnFulfillmentOrder(order) && order.paymentStatus !== 'paid'"
       class="rounded-2xl bg-amber-50/70 border border-amber-300/80 px-3.5 py-2.5 space-y-1"
     >
       <div class="flex items-center justify-between gap-2">

@@ -93,7 +93,7 @@ function saveCustom() {
             type="button"
             :aria-label="closeLabel"
             @click="close"
-            class="h-8 w-8 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-600 flex items-center justify-center cursor-pointer"
+            class="relative after:content-[''] after:absolute after:-inset-1.5 h-8 w-8 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-600 flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
           >
             <X class="w-4 h-4" />
           </button>
@@ -192,13 +192,6 @@ function saveCustom() {
             :aria-label="customAriaLabel"
             class="w-full h-11 px-3.5 rounded-2xl border border-gray-200 bg-white text-xs font-semibold text-gray-900 placeholder:text-gray-400 placeholder:font-normal focus:outline-none focus:border-[#0F3822] focus:ring-2 focus:ring-[#0F3822]/15"
           />
-          <button
-            type="button"
-            @click="saveCustom"
-            class="w-full h-11 rounded-full bg-[#0F3822] hover:bg-[#18492E] text-white text-xs font-bold transition-colors duration-150 cursor-pointer"
-          >
-            {{ saveButtonLabel }}
-          </button>
         </div>
       </div>
     </div>
@@ -269,14 +262,19 @@ function saveCustom() {
           :aria-label="customAriaLabel"
           class="w-full h-11 px-3.5 rounded-2xl border border-gray-200 bg-white text-xs font-semibold text-gray-900 placeholder:text-gray-400 placeholder:font-normal focus:outline-none focus:border-[#0F3822] focus:ring-2 focus:ring-[#0F3822]/15"
         />
+      </div>
+    </div>
+
+    <template v-if="isCustomMode" #footer>
+      <div class="p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
         <button
           type="button"
           @click="saveCustom"
-          class="w-full h-11 rounded-full bg-[#0F3822] hover:bg-[#18492E] text-white text-xs font-bold transition-colors duration-150 cursor-pointer"
+          class="w-full h-11 rounded-full bg-[#0F3822] hover:bg-[#18492E] text-white text-xs font-bold transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#0F3822]"
         >
           {{ saveButtonLabel }}
         </button>
       </div>
-    </div>
+    </template>
   </BottomSheet>
 </template>

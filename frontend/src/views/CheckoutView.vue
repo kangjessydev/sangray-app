@@ -1,3 +1,42 @@
+<script lang="ts">
+import { evaluateStoreLiveStatus, type StoreOperationsSettings } from '@/utils/operationalStorage';
+
+export function computeSecondsUntilOpenFromTimeWib(
+  openTime: string | undefined,
+  nowMs = Date.now(),
+): number | null {
+  if (!openTime || !/^\d{2}:\d{2}$/.test(openTime)) return null;
+  const [oh, om] = openTime.split(':').map(Number);
+  const openSec = oh * 3600 + om * 60;
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Jakarta',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).formatToParts(new Date(nowMs));
+    const h = Number(parts.find((p) => p.type === 'hour')?.value ?? NaN);
+    const m = Number(parts.find((p) => p.type === 'minute')?.value ?? NaN);
+    const s = Number(parts.find((p) => p.type === 'second')?.value ?? NaN);
+    if (!Number.isFinite(h) || !Number.isFinite(m) || !Number.isFinite(s)) return null;
+    const diffSec = openSec - (h * 3600 + m * 60 + s);
+    return diffSec > 0 ? diffSec : null;
+  } catch {
+    return null;
+  }
+}
+
+export function computeSecondsUntilOpenTodayWib(
+  storeOps: StoreOperationsSettings,
+  nowMs = Date.now(),
+): number | null {
+  const live = evaluateStoreLiveStatus(storeOps, new Date(nowMs));
+  if (live.isOpenNow || live.reason !== 'outside_hours') return null;
+  return computeSecondsUntilOpenFromTimeWib(live.todaySchedule?.openTime, nowMs);
+}
+</script>
+
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -76,6 +115,7 @@ const {
   isFetchingQuote,
   hasLoadedShippingMethods,
   isStoreOpenNow,
+  localStoreLiveStatus,
   minutesUntilOpenToday,
   openTimeSummaryLabel,
   storeClosedBannerText,
@@ -118,6 +158,7 @@ const {
 
 const {
   v2Promos,
+  isEvaluatingPromos,
   isPromoSheetOpen,
   promoInput,
   appliedPromoCode,
@@ -164,6 +205,8 @@ const {
   hasSubmittedOrder,
 });
 
+const paymentMethodsLoadError = ref(false);
+
 function refreshDynamicPaymentMethods() {
   if (orderType.value === 'delivery' && !selectedDeliveryType.value && !hasLoadedShippingMethods.value) {
     return;
@@ -171,6 +214,7 @@ function refreshDynamicPaymentMethods() {
   const reqId = ++paymentMethodsFetchSeq;
   const currentOrderType = orderType.value;
   const shippingCode = currentOrderType === 'pickup' ? 'pickup' : selectedDeliveryType.value;
+  paymentMethodsLoadError.value = false;
   void fetchPublicPaymentMethods({
     orderType: currentOrderType,
     ...(shippingCode ? { shippingCode } : {}),
@@ -183,7 +227,7 @@ function refreshDynamicPaymentMethods() {
     })
     .catch(() => {
       if (reqId === paymentMethodsFetchSeq) {
-        hasLoadedPaymentMethods.value = true;
+        paymentMethodsLoadError.value = true;
       }
     });
 }
@@ -239,6 +283,8 @@ const {
   appliedPromoCode,
   exitIntentClaimed,
   orderNote,
+  isFetchingQuote,
+  isEvaluatingPromos,
   onOpenReceiverSheet: openReceiverSheet,
   onOpenMapSheet: () => {
     isMapSheetOpen.value = true;
@@ -433,9 +479,70 @@ const {
   removeAppliedPromo,
 });
 
+const closedCountdownSeconds = ref<number | null>(null);
+let closedCountdownTimer: ReturnType<typeof setInterval> | null = null;
+
+function stopClosedCountdown() {
+  if (closedCountdownTimer !== null) {
+    clearInterval(closedCountdownTimer);
+    closedCountdownTimer = null;
+  }
+}
+
+function formatClosedCountdown(totalSec: number): string {
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+watch(
+  () =>
+    [
+      viewCanCheckoutNow.value,
+      viewAllowScheduled.value,
+      localStoreLiveStatus.value.reason,
+      localStoreLiveStatus.value.todaySchedule?.openTime ?? null,
+    ] as const,
+  ([canNow, allowSched, reason, openTime]) => {
+    stopClosedCountdown();
+    if (canNow || allowSched || reason !== 'outside_hours' || !openTime) {
+      closedCountdownSeconds.value = null;
+      return;
+    }
+    const initialSec = computeSecondsUntilOpenFromTimeWib(openTime, Date.now());
+    if (initialSec === null || initialSec <= 0 || initialSec > 3600) {
+      closedCountdownSeconds.value = null;
+      return;
+    }
+    const targetOpenMs = Date.now() + initialSec * 1000;
+    closedCountdownSeconds.value = initialSec;
+    closedCountdownTimer = setInterval(() => {
+      const remaining = Math.max(0, Math.ceil((targetOpenMs - Date.now()) / 1000));
+      if (remaining <= 0) {
+        closedCountdownSeconds.value = 0;
+        stopClosedCountdown();
+        void Promise.all([
+          fetchOperationalSettingsFromApi(),
+          fetchDeliverySlotsFromApi(),
+        ]).then(() => {
+          refreshAllCheckoutSettings();
+          scheduleServerDeliveryQuote(true);
+        });
+        return;
+      }
+      closedCountdownSeconds.value = remaining;
+    }, 1000);
+  },
+  { immediate: true },
+);
+
 const ctaLabel = computed(() => {
   if (!viewCanCheckoutNow.value) {
-    return viewAllowScheduled.value ? 'Pilih Jadwal Pesan' : 'Kafe Tutup';
+    if (viewAllowScheduled.value) return 'Pilih Jadwal Pesan';
+    if (closedCountdownSeconds.value !== null && closedCountdownSeconds.value > 0) {
+      return `Kafe buka dalam ${formatClosedCountdown(closedCountdownSeconds.value)}`;
+    }
+    return 'Kafe Tutup';
   }
   if (submitting.value) return 'Memproses...';
   if (viewIsScheduledReady.value) {
@@ -487,6 +594,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  stopClosedCountdown();
   stopClockTimer();
   clearPromoEvalDebounce();
   clearQuoteDebounce();
@@ -556,12 +664,13 @@ function handleRemoveCartItem(item: CartItem) {
 function handleQuickUpsell(item: CheckoutUpsellProduct) {
   if (tryQuickUpsell(item)) return;
   if (item.hasOptions) {
+    bypassExitIntentOnce();
     router.push(`/menu/${item.slug}`);
     return;
   }
   const basePrice = BigInt(Math.max(0, Math.round(Number(item.price) || 0)));
   const variantAdjustment = BigInt(Math.round(Number(item.defaultVariantAdjustment) || 0));
-  const res = cartStore.addItem({
+  const nextCartItem = {
     cartItemId: `${item.id}-${Date.now()}`,
     productId: item.id,
     productSlug: item.slug,
@@ -574,7 +683,14 @@ function handleQuickUpsell(item: CheckoutUpsellProduct) {
     quantity: 1,
     selectedAddons: [],
     isPreorder: item.isPreorder,
-  });
+    poBatchId: item.poBatchId ?? null,
+  };
+  const eligibility = cartStore.canAddItem(nextCartItem);
+  if (!eligibility.allowed) {
+    toastStore.error('Keranjang tidak bisa dicampur', 'Menu berbeda batch Pre-Order atau reguler.');
+    return;
+  }
+  const res = cartStore.addItem(nextCartItem);
   if (!res.ok && res.reason === 'max_items') {
     toastStore.error('Keranjang penuh', 'Maksimal 50 jenis item per pesanan.');
   } else if (res.clamped && res.reason === 'max_quantity') {
@@ -891,6 +1007,7 @@ function handleUpdateCartItemNote(payload: { cartItemId: string; note: string })
           (!viewCanCheckoutNow && !viewAllowScheduled) ||
           (!isDevPreview && (
             viewIsFetchingQuote ||
+            isEvaluatingPromos ||
             (viewCanCheckoutNow && viewOrderType === 'delivery' && serverDeliveryQuote && !serverDeliveryQuote.hasAvailableDelivery) ||
             (viewHasLoadedShippingMethods && !viewIsDeliveryActive && !viewIsPickupActive) ||
             (hasLoadedPaymentMethods && viewDynamicPaymentMethods.length === 0)
@@ -962,7 +1079,9 @@ function handleUpdateCartItemNote(payload: { cartItemId: string; note: string })
       :bank-promo-badge="resolvePaymentPromoBadge('bank_transfer')"
       :cash-promo-badge="resolvePaymentPromoBadge('cash')"
       :get-promo-badge="resolvePaymentPromoBadge"
+      :load-error="paymentMethodsLoadError"
       @select="handleSelectPaymentMethod"
+      @retry="refreshDynamicPaymentMethods"
     />
 
     <!-- BOTTOM SHEET: PIN PETA ALAMAT -->

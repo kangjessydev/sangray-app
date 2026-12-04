@@ -1,15 +1,31 @@
 import { z } from 'zod';
 
+function strictCoerceNumber<T extends z.ZodTypeAny>(schema: T, allowNull = false) {
+  return z.preprocess((v) => {
+    if (v === undefined) return undefined;
+    if (v === null) return allowNull ? null : Number.NaN;
+    if (typeof v === 'boolean' || Array.isArray(v)) return Number.NaN;
+    if (typeof v === 'string') {
+      const trimmed = v.trim();
+      return trimmed === '' ? Number.NaN : Number(trimmed);
+    }
+    return v;
+  }, schema);
+}
+
 const timeHHmmSchema = z
   .string()
   .trim()
   .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Format jam harus HH:mm (00:00 - 23:59)');
 
-const nonNegativeIntRupiah = z
-  .coerce.number()
-  .int('Nominal harus berupa bilangan bulat rupiah')
-  .min(0, 'Nominal tidak boleh negatif')
-  .max(10_000_000, 'Nominal melebihi batas wajar');
+const nonNegativeIntRupiah = strictCoerceNumber(
+  z
+    .number()
+    .finite()
+    .int('Nominal harus berupa bilangan bulat rupiah')
+    .min(0, 'Nominal tidak boleh negatif')
+    .max(10_000_000, 'Nominal melebihi batas wajar'),
+);
 
 export const peakHourConfigSchema = z
   .object({
@@ -18,13 +34,22 @@ export const peakHourConfigSchema = z
     endTime: timeHHmmSchema.default('19:00'),
     surcharge: nonNegativeIntRupiah.default(0),
   })
-  .strict();
+  .strict()
+  .superRefine((val, ctx) => {
+    if (val.startTime === val.endTime) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Jam mulai dan jam selesai peak hour tidak boleh sama',
+        path: ['endTime'],
+      });
+    }
+  });
 
 export const tieredZoneItemSchema = z
   .object({
     label: z.string().trim().max(60).optional(),
-    minDistanceM: z.coerce.number().int().min(0),
-    maxDistanceM: z.coerce.number().int().min(1),
+    minDistanceM: strictCoerceNumber(z.number().finite().int().min(0).max(200_000)),
+    maxDistanceM: strictCoerceNumber(z.number().finite().int().min(1).max(200_000)),
     fee: nonNegativeIntRupiah,
   })
   .strict()
@@ -37,11 +62,28 @@ export const operatingHoursSchema = z
   .object({
     startTime: timeHHmmSchema.optional(),
     endTime: timeHHmmSchema.optional(),
-    prepMinutes: z.coerce.number().int().min(1).max(240).optional(),
+    prepMinutes: strictCoerceNumber(z.number().finite().int().min(1).max(240)).optional(),
     activeSlots: z.array(z.string().trim().min(1).max(40)).max(24).optional(),
     badge: z.enum(['hemat', 'instan']).nullable().optional(),
   })
   .strict()
+  .superRefine((val, ctx) => {
+    const hasStart = val.startTime !== undefined;
+    const hasEnd = val.endTime !== undefined;
+    if (hasStart !== hasEnd) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'startTime dan endTime wajib diisi berpasangan',
+        path: [hasStart ? 'endTime' : 'startTime'],
+      });
+    } else if (hasStart && hasEnd && val.startTime === val.endTime) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'startTime dan endTime tidak boleh sama',
+        path: ['endTime'],
+      });
+    }
+  })
   .nullable()
   .optional();
 
@@ -57,9 +99,9 @@ const flatPricingConfigSchema = z
 const distanceBasePerKmConfigSchema = z
   .object({
     baseFee: nonNegativeIntRupiah,
-    includedDistanceM: z.coerce.number().int().min(0).max(100_000).default(0),
+    includedDistanceM: strictCoerceNumber(z.number().finite().int().min(0).max(100_000)).default(0),
     pricePerKm: nonNegativeIntRupiah,
-    roundingIncrement: z.coerce.number().int().min(100).max(50_000).default(1000),
+    roundingIncrement: strictCoerceNumber(z.number().finite().int().min(100).max(50_000)).default(1000),
     peakHour: peakHourConfigSchema.optional(),
   })
   .strict();
@@ -71,13 +113,14 @@ const tieredZonesConfigSchema = z
   })
   .strict()
   .superRefine((val, ctx) => {
-    const sorted = [...val.tiers].sort((a, b) => a.minDistanceM - b.minDistanceM);
+    const indexed = val.tiers.map((tier, originalIndex) => ({ tier, originalIndex }));
+    const sorted = [...indexed].sort((a, b) => a.tier.minDistanceM - b.tier.minDistanceM);
     for (let i = 1; i < sorted.length; i++) {
-      if (sorted[i].minDistanceM < sorted[i - 1].maxDistanceM) {
+      if (sorted[i].tier.minDistanceM <= sorted[i - 1].tier.maxDistanceM) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message: `Rentang zona tarif saling tumpang tindih (${sorted[i - 1].minDistanceM}-${sorted[i - 1].maxDistanceM}m dan ${sorted[i].minDistanceM}-${sorted[i].maxDistanceM}m)`,
-          path: ['tiers', i],
+          message: `Rentang zona tarif saling tumpang tindih (${sorted[i - 1].tier.minDistanceM}-${sorted[i - 1].tier.maxDistanceM}m dan ${sorted[i].tier.minDistanceM}-${sorted[i].tier.maxDistanceM}m)`,
+          path: ['tiers', sorted[i].originalIndex],
         });
       }
     }
@@ -106,8 +149,8 @@ const shippingMethodBaseFields = {
   pricingMode: z.enum(['free', 'flat', 'distance_base_per_km', 'tiered_zones']),
   pricingConfig: z.record(z.string(), z.unknown()).default({}),
   operatingHours: operatingHoursSchema,
-  maxDistanceM: z.coerce.number().int().positive().max(200_000).nullable().optional(),
-  sortOrder: z.coerce.number().int().min(0).max(9999).optional(),
+  maxDistanceM: strictCoerceNumber(z.number().finite().int().positive().max(200_000).nullable(), true).optional(),
+  sortOrder: strictCoerceNumber(z.number().finite().int().min(0).max(9999)).optional(),
   isActive: z.boolean().default(true),
 };
 
@@ -143,8 +186,8 @@ export const updateShippingMethodSchema = z
     pricingMode: z.enum(['free', 'flat', 'distance_base_per_km', 'tiered_zones']).optional(),
     pricingConfig: z.record(z.string(), z.unknown()).optional(),
     operatingHours: operatingHoursSchema,
-    maxDistanceM: z.coerce.number().int().positive().max(200_000).nullable().optional(),
-    sortOrder: z.coerce.number().int().min(0).max(9999).optional(),
+    maxDistanceM: strictCoerceNumber(z.number().finite().int().positive().max(200_000).nullable(), true).optional(),
+    sortOrder: strictCoerceNumber(z.number().finite().int().min(0).max(9999)).optional(),
     isActive: z.boolean().optional(),
   })
   .strict();
@@ -153,9 +196,9 @@ export const simulateShippingPricingSchema = z
   .object({
     pricingMode: z.enum(['free', 'flat', 'distance_base_per_km', 'tiered_zones']),
     pricingConfig: z.record(z.string(), z.unknown()).default({}),
-    maxDistanceM: z.coerce.number().int().positive().max(200_000).nullable().optional(),
+    maxDistanceM: strictCoerceNumber(z.number().finite().int().positive().max(200_000).nullable(), true).optional(),
     sampleDistancesM: z
-      .array(z.coerce.number().int().min(0).max(200_000))
+      .array(strictCoerceNumber(z.number().finite().int().min(0).max(200_000)))
       .min(1)
       .max(20)
       .optional(),

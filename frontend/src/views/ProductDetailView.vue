@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import {
   AlertCircle,
   ArrowLeft,
@@ -14,6 +15,12 @@ import ProfileQuickDrawer from '../components/ProfileQuickDrawer.vue';
 import ProductHeroInfoSection from '../components/product/ProductHeroInfoSection.vue';
 import ProductCustomizationSection from '../components/product/ProductCustomizationSection.vue';
 import { useProductDetail } from '@/composables/useProductDetail';
+import {
+  evaluateStoreLiveStatus,
+  fetchOperationalSettingsFromApi,
+  loadStoreOperations,
+  subscribeOperationalSettingsUpdated,
+} from '@/utils/operationalStorage';
 
 const {
   router,
@@ -49,6 +56,26 @@ const {
   confirmReplaceCart,
   cancelReplaceCart,
 } = useProductDetail();
+
+const storeOps = ref(loadStoreOperations());
+const storeLiveStatus = computed(() => evaluateStoreLiveStatus(storeOps.value));
+
+function syncStoreOps() {
+  storeOps.value = loadStoreOperations();
+}
+
+let unsubStoreOps: (() => void) | null = null;
+onMounted(() => {
+  syncStoreOps();
+  void fetchOperationalSettingsFromApi().then(syncStoreOps);
+  unsubStoreOps = subscribeOperationalSettingsUpdated(syncStoreOps);
+});
+onUnmounted(() => {
+  if (unsubStoreOps) {
+    unsubStoreOps();
+    unsubStoreOps = null;
+  }
+});
 </script>
 
 <template>
@@ -95,6 +122,21 @@ const {
         </button>
       </div>
     </header>
+
+    <!-- BANNER STATUS TOKO TUTUP -->
+    <div
+      v-if="!storeLiveStatus.isOpenNow"
+      role="status"
+      class="mx-4 mt-3 rounded-2xl bg-amber-50 border border-amber-200/80 px-3.5 py-2.5 flex items-start gap-2.5 text-amber-900"
+    >
+      <AlertCircle class="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+      <div class="text-xs leading-snug">
+        <p class="font-extrabold">Kafe Sedang Tutup</p>
+        <p class="text-[11px] text-amber-800/90 mt-0.5">
+          {{ storeLiveStatus.closedNote || storeLiveStatus.detailText || storeLiveStatus.nextOpenInfo || 'Pesanan baru dapat dikirim saat kafe buka.' }}
+        </p>
+      </div>
+    </div>
 
     <!-- LOADING SKELETON -->
     <div v-if="productLoading" class="space-y-4 animate-pulse">
@@ -168,8 +210,9 @@ const {
         <div class="h-11 px-2.5 rounded-full border border-gray-200/90 bg-white flex items-center gap-3 shadow-2xs shrink-0">
           <button
             type="button"
+            :disabled="quantity <= 1"
             @click="quantity = Math.max(1, quantity - 1)"
-            class="h-7 w-7 rounded-full bg-gray-100 text-gray-700 flex items-center justify-center hover:bg-gray-200 active:scale-90 transition cursor-pointer"
+            class="h-7 w-7 rounded-full bg-gray-100 text-gray-700 flex items-center justify-center hover:bg-gray-200 active:scale-90 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
             aria-label="Kurangi jumlah pesanan"
           >
             <Minus class="h-3.5 w-3.5" />
@@ -191,7 +234,7 @@ const {
           type="button"
           :disabled="!isSelectionValid"
           @click="handleAddToCart"
-          class="flex-1 h-11 rounded-full text-xs font-black shadow-md transition flex items-center justify-center gap-1.5 tabular-nums"
+          class="flex-1 min-w-0 px-3 h-11 rounded-full text-xs font-black shadow-md transition flex items-center justify-center gap-1.5 tabular-nums"
           :class="
             isSelectionValid
               ? 'bg-[#0F3822] text-white hover:bg-[#18492E] active:scale-95 cursor-pointer'
@@ -200,6 +243,9 @@ const {
         >
           <template v-if="!currentProduct.isAvailable">
             <span>Stok Habis</span>
+          </template>
+          <template v-else-if="currentProduct.variants.length > 0 && !selectedVariantId">
+            <span>Varian Sedang Habis</span>
           </template>
           <template v-else-if="hasOutOfStockRequiredGroup">
             <span>Opsi Wajib Sedang Habis</span>

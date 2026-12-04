@@ -218,14 +218,14 @@ describe('Fix-8 — Pre-Order & Banner Hardening Unit Tests', () => {
         false,
       );
 
-      // endsAt == startsAt allowed
+      // endsAt == startsAt disallowed (jendela 0 ms)
       assert.equal(
         createBannerSchema.safeParse({
           ...base,
           startsAt: '2026-12-20T10:00:00.000Z',
           endsAt: '2026-12-20T10:00:00.000Z',
         }).success,
-        true,
+        false,
       );
     });
 

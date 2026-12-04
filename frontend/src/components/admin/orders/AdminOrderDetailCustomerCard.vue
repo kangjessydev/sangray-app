@@ -10,7 +10,6 @@ import {
   Store,
 } from 'lucide-vue-next';
 import {
-  formatDeliveryTiming,
   formatElapsedTime,
   getInitials,
   getServiceBadgeLabel,
@@ -92,7 +91,7 @@ const emit = defineEmits<{
       >
         <Bike v-if="order.orderType === 'delivery'" class="h-3.5 w-3.5" />
         <Store v-else class="h-3.5 w-3.5" />
-        <span>{{ getServiceBadgeLabel(order) }} • {{ order.hasPreorder ? 'Pre-Order (PO)' : formatDeliveryTiming(order) }}</span>
+        <span>{{ getServiceBadgeLabel(order) }}</span>
       </span>
 
       <span

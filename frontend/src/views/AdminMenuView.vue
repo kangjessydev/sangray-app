@@ -118,7 +118,7 @@ const canDirectReorder = computed(
 );
 
 function handleDragStart() {
-  if (!canDirectReorder.value || isSavingReorder.value) return;
+  if (!canDirectReorder.value || isSavingReorder.value || togglingProductIds.value.size > 0 || isDeletingProduct.value) return;
   dragPrevSnapshot = [...products.value];
 }
 
@@ -135,7 +135,10 @@ async function commitDirectReorder(
     .map((prod, idx) => ({ id: prod.id, nextOrder: idx + 1, prevOrder: prod.sortOrder }))
     .filter((item) => item.nextOrder !== item.prevOrder);
 
-  if (changes.length === 0) return;
+  if (changes.length === 0) {
+    isSavingReorder.value = false;
+    return;
+  }
 
   isSavingReorder.value = true;
   try {
@@ -160,10 +163,11 @@ async function handleDragEnd() {
 }
 
 async function handleKeyboardReorder(fromIdx: number, delta: -1 | 1) {
-  if (!canDirectReorder.value || isSavingReorder.value) return;
+  if (!canDirectReorder.value || isSavingReorder.value || togglingProductIds.value.size > 0 || isDeletingProduct.value) return;
   const toIdx = fromIdx + delta;
   if (toIdx < 0 || toIdx >= products.value.length) return;
 
+  isSavingReorder.value = true;
   const container = reorderContainerRef.value;
   const beforeTops = new Map<string, number>();
   if (container) {
@@ -176,7 +180,10 @@ async function handleKeyboardReorder(fromIdx: number, delta: -1 | 1) {
   const prev = [...products.value];
   const next = [...products.value];
   const [moved] = next.splice(fromIdx, 1);
-  if (!moved) return;
+  if (!moved) {
+    isSavingReorder.value = false;
+    return;
+  }
   next.splice(toIdx, 0, moved);
   products.value = next;
 
@@ -294,7 +301,7 @@ function getCustomizationSummary(prod: V2CatalogProduct): string {
 }
 
 async function handleToggleAvailability(prod: V2CatalogProduct) {
-  if (togglingProductIds.value.has(prod.id)) return;
+  if (togglingProductIds.value.has(prod.id) || isSavingReorder.value || isDeletingProduct.value) return;
   const nextStatus = !prod.isAvailable;
   const nextSet = new Set(togglingProductIds.value);
   nextSet.add(prod.id);
@@ -302,7 +309,9 @@ async function handleToggleAvailability(prod: V2CatalogProduct) {
 
   try {
     await toggleAdminProductAvailability(prod.id, nextStatus);
-    await refreshCatalog(false);
+    products.value = products.value.map((p) =>
+      p.id === prod.id ? { ...p, isAvailable: nextStatus } : p,
+    );
     toastStore.success(`${prod.name} ditandai ${nextStatus ? 'Tersedia' : 'Habis'}`);
   } catch (err) {
     toastStore.error(extractErrorMessage(err, `Gagal mengubah ketersediaan ${prod.name}.`));
@@ -547,57 +556,58 @@ async function handleConfirmDeleteProduct() {
     </StaffPageHeader>
 
     <main class="p-4 space-y-3.5">
-      <!-- 2. KARTU KPI 3-KOLOM -->
-      <section
-        aria-label="Ringkasan stok menu"
-        class="rounded-2xl bg-white border border-gray-200/70 py-3 px-1.5 shadow-sm grid grid-cols-3 divide-x divide-gray-100"
-      >
-        <div class="px-2 text-center">
-          <span class="text-[11px] font-medium text-gray-500 block">Total Menu</span>
-          <p class="text-lg font-black text-[#0F3822] mt-1 tabular-nums leading-none">
-            {{ products.length }}
-          </p>
-          <span class="text-[10px] text-gray-400 font-medium mt-1 block tabular-nums">
-            {{ categories.length }} kategori
+      <!-- 2. KARTU AKSI MENU HABIS ALA GOBIZ -->
+      <section aria-label="Ringkasan stok menu">
+        <button
+          v-if="soldoutCount > 0"
+          type="button"
+          @click="stockFilter = 'soldout'"
+          class="w-full rounded-2xl bg-rose-50/90 border border-rose-200 px-4 py-3 shadow-xs flex items-center justify-between gap-3 text-left hover:bg-rose-100/80 transition cursor-pointer"
+        >
+          <div class="min-w-0">
+            <p class="text-xs font-black text-rose-800">Daftar menu habis</p>
+            <p class="text-[11px] font-medium text-rose-700 mt-0.5 tabular-nums">
+              {{ soldoutCount }} menu sedang habis dan perlu restock ({{ availableCount }} tersedia dari {{ products.length }} menu)
+            </p>
+          </div>
+          <span class="shrink-0 px-2.5 py-1 rounded-full bg-rose-600 text-white text-[11px] font-bold tabular-nums">
+            Lihat ({{ soldoutCount }})
           </span>
-        </div>
+        </button>
 
-        <div class="px-2 text-center">
-          <span class="text-[11px] font-medium text-gray-500 block">Tersedia</span>
-          <p class="text-lg font-black text-emerald-700 mt-1 tabular-nums leading-none">
-            {{ availableCount }}
-          </p>
-          <span class="text-[10px] text-emerald-700 font-semibold mt-1 block">Siap Jual</span>
-        </div>
-
-        <div class="px-2 text-center">
-          <span class="text-[11px] font-medium text-gray-500 block">Habis</span>
-          <p
-            class="text-lg font-black mt-1 tabular-nums leading-none"
-            :class="soldoutCount > 0 ? 'text-rose-600' : 'text-gray-400'"
-          >
-            {{ soldoutCount }}
-          </p>
-          <span
-            class="text-[10px] font-medium mt-1 block"
-            :class="soldoutCount > 0 ? 'text-rose-600' : 'text-gray-400'"
-          >
-            Perlu Restock
+        <div
+          v-else
+          class="w-full rounded-2xl bg-white border border-gray-200/70 px-4 py-3 shadow-sm flex items-center justify-between gap-3"
+        >
+          <div class="min-w-0">
+            <p class="text-xs font-black text-gray-900">Semua menu tersedia</p>
+            <p class="text-[11px] font-medium text-gray-600 mt-0.5 tabular-nums">
+              {{ availableCount }} menu siap jual di {{ categories.length }} kategori
+            </p>
+          </div>
+          <span class="shrink-0 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-bold tabular-nums">
+            0 Habis
           </span>
         </div>
       </section>
 
       <!-- 3. FILTER 2-LAPIS + SEARCH -->
       <section aria-label="Filter dan pencarian menu" class="space-y-2.5">
-        <!-- Baris 1: Segmented Pill Status Stok -->
-        <div class="bg-[#E8ECE9] rounded-full p-1 grid grid-cols-3 gap-1">
+        <!-- Baris 1: Segmented Pill Status Stok (Neutral Elevated + ARIA) -->
+        <div
+          role="tablist"
+          aria-label="Filter status stok menu"
+          class="bg-[#E8ECE9] rounded-full p-1 grid grid-cols-3 gap-1"
+        >
           <button
             type="button"
+            role="tab"
+            :aria-selected="stockFilter === 'all'"
             @click="stockFilter = 'all'"
-            class="h-8 rounded-full text-xs font-bold transition cursor-pointer tabular-nums"
+            class="h-9 rounded-full text-xs font-bold transition cursor-pointer tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
             :class="
               stockFilter === 'all'
-                ? 'bg-[#0F3822] text-white shadow-xs'
+                ? 'bg-white text-gray-900 shadow-xs'
                 : 'text-gray-600 hover:text-gray-900'
             "
           >
@@ -605,11 +615,13 @@ async function handleConfirmDeleteProduct() {
           </button>
           <button
             type="button"
+            role="tab"
+            :aria-selected="stockFilter === 'available'"
             @click="stockFilter = 'available'"
-            class="h-8 rounded-full text-xs font-bold transition cursor-pointer tabular-nums"
+            class="h-9 rounded-full text-xs font-bold transition cursor-pointer tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
             :class="
               stockFilter === 'available'
-                ? 'bg-[#0F3822] text-white shadow-xs'
+                ? 'bg-white text-gray-900 shadow-xs'
                 : 'text-gray-600 hover:text-gray-900'
             "
           >
@@ -617,11 +629,13 @@ async function handleConfirmDeleteProduct() {
           </button>
           <button
             type="button"
+            role="tab"
+            :aria-selected="stockFilter === 'soldout'"
             @click="stockFilter = 'soldout'"
-            class="h-8 rounded-full text-xs font-bold transition cursor-pointer tabular-nums"
+            class="h-9 rounded-full text-xs font-bold transition cursor-pointer tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
             :class="
               stockFilter === 'soldout'
-                ? 'bg-[#0F3822] text-white shadow-xs'
+                ? 'bg-white text-gray-900 shadow-xs'
                 : 'text-gray-600 hover:text-gray-900'
             "
           >
@@ -767,7 +781,7 @@ async function handleConfirmDeleteProduct() {
       <div v-else ref="reorderContainerRef">
         <VueDraggable
           v-model="draggableProducts"
-          :disabled="!canDirectReorder || isSavingReorder"
+          :disabled="!canDirectReorder || isSavingReorder || togglingProductIds.size > 0 || isDeletingProduct"
           handle=".sangray-drag-handle"
           :animation="220"
           easing="cubic-bezier(0.22, 1, 0.36, 1)"
@@ -807,13 +821,6 @@ async function handleConfirmDeleteProduct() {
                   class="w-full h-full object-cover"
                 />
                 <Coffee v-else class="w-6 h-6 text-gray-400" />
-
-                <span
-                  v-if="prod.isPreorder"
-                  class="absolute top-1 left-1 px-1.5 py-0.5 rounded-md bg-violet-600 text-white text-[9px] font-bold leading-none shadow-xs"
-                >
-                  PO
-                </span>
 
                 <span
                   v-if="!prod.isAvailable"
@@ -884,7 +891,7 @@ async function handleConfirmDeleteProduct() {
                 role="switch"
                 :aria-checked="prod.isAvailable"
                 :aria-label="`Ubah ketersediaan ${prod.name}`"
-                :disabled="togglingProductIds.has(prod.id)"
+                :disabled="togglingProductIds.has(prod.id) || isSavingReorder || isDeletingProduct"
                 @click="handleToggleAvailability(prod)"
                 class="inline-flex items-center gap-2 py-1 pr-2 rounded-full cursor-pointer disabled:opacity-50 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
               >
@@ -909,9 +916,10 @@ async function handleConfirmDeleteProduct() {
               <div class="flex items-center gap-1.5">
                 <button
                   type="button"
+                  :disabled="isSavingReorder || isDeletingProduct || togglingProductIds.has(prod.id)"
                   @click="router.push(`/admin/products/${prod.id}/edit`)"
                   :aria-label="`Edit ${prod.name}`"
-                  class="h-8 px-3 rounded-full bg-[#F3F7F4] hover:bg-[#E5ECE7] text-[#0F3822] text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+                  class="h-8 px-3 rounded-full bg-[#F3F7F4] hover:bg-[#E5ECE7] text-[#0F3822] text-xs font-bold inline-flex items-center gap-1.5 transition disabled:opacity-50 cursor-pointer"
                 >
                   <Pencil class="w-3.5 h-3.5" />
                   <span>Edit</span>
@@ -919,9 +927,10 @@ async function handleConfirmDeleteProduct() {
 
                 <button
                   type="button"
+                  :disabled="isSavingReorder || isDeletingProduct || togglingProductIds.has(prod.id)"
                   @click="openDeleteProductSheet(prod)"
                   :aria-label="`Hapus ${prod.name}`"
-                  class="h-8 w-8 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center transition cursor-pointer"
+                  class="h-8 w-8 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center transition disabled:opacity-50 cursor-pointer"
                 >
                   <Trash2 class="w-3.5 h-3.5" />
                 </button>
@@ -938,7 +947,7 @@ async function handleConfirmDeleteProduct() {
       :title="editingCategoryId ? 'Edit Kategori' : 'Kelola Kategori'"
       description="Tambah, ubah detail, atau hapus kategori katalog menu."
       :show-close-button="true"
-      max-height-class="max-h-[88vh]"
+      max-height-class="max-h-[90dvh]"
       content-class="p-0"
     >
       <div class="overflow-y-auto flex-1 divide-y divide-gray-100">
@@ -1215,7 +1224,8 @@ async function handleConfirmDeleteProduct() {
       v-model:open="isDeleteProductSheetOpen"
       title="Hapus Menu?"
       description="Menu akan dihapus permanen dari katalog. Jika sudah memiliki riwayat pesanan, menu akan otomatis diarsipkan agar data transaksi tetap aman."
-      content-class="p-5 pb-7 space-y-4"
+      max-height-class="max-h-[90dvh]"
+      content-class="p-5"
     >
       <div
         v-if="productToDelete"
@@ -1240,25 +1250,27 @@ async function handleConfirmDeleteProduct() {
         </div>
       </div>
 
-      <div class="grid grid-cols-2 gap-2.5 pt-1">
-        <button
-          type="button"
-          :disabled="isDeletingProduct"
-          @click="isDeleteProductSheetOpen = false"
-          class="h-11 rounded-full bg-gray-100 hover:bg-gray-200 disabled:opacity-50 text-xs font-bold text-gray-800 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
-        >
-          Batal
-        </button>
-        <button
-          type="button"
-          :disabled="isDeletingProduct"
-          @click="handleConfirmDeleteProduct"
-          class="h-11 rounded-full bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
-        >
-          <Loader2 v-if="isDeletingProduct" class="w-3.5 h-3.5 animate-spin" />
-          <span>{{ isDeletingProduct ? 'Menghapus...' : 'Ya, Hapus Menu' }}</span>
-        </button>
-      </div>
+      <template #footer>
+        <div class="p-4 pb-[max(1rem,env(safe-area-inset-bottom))] grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            :disabled="isDeletingProduct"
+            @click="isDeleteProductSheetOpen = false"
+            class="h-11 rounded-full bg-gray-100 hover:bg-gray-200 disabled:opacity-50 text-xs font-bold text-gray-800 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
+          >
+            Batal
+          </button>
+          <button
+            type="button"
+            :disabled="isDeletingProduct"
+            @click="handleConfirmDeleteProduct"
+            class="h-11 rounded-full bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+          >
+            <Loader2 v-if="isDeletingProduct" class="w-3.5 h-3.5 animate-spin" />
+            <span>{{ isDeletingProduct ? 'Menghapus...' : 'Ya, Hapus Menu' }}</span>
+          </button>
+        </div>
+      </template>
     </BottomSheet>
   </div>
 </template>

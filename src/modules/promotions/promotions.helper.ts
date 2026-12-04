@@ -146,7 +146,10 @@ function pickBestPromo(
 ): { promo: EvaluablePromotion; amount: bigint } | null {
   let best: { promo: EvaluablePromotion; amount: bigint } | null = null;
   for (const promo of candidates) {
-    const baseAmount = promo.discountType === 'free_delivery' ? deliveryFee : subtotal;
+    const baseAmount =
+      promo.discountType === 'free_delivery' || promo.promoType === 'delivery'
+        ? deliveryFee
+        : subtotal;
     const amount = minBigInt(baseAmount, computePromoRawDiscount(promo, baseAmount));
     if (amount <= 0n) continue;
     if (!best || amount > best.amount) {

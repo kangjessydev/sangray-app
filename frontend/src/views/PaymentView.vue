@@ -258,7 +258,7 @@ const canReupload = computed(() => {
   return Boolean(
     order.value &&
       order.value.status === 'awaiting_payment' &&
-      resolvedRequiresProof.value &&
+      (resolvedRequiresProof.value || isQris.value) &&
       hasSubmittedPayment.value &&
       !isPaymentConfirmed.value,
   );
@@ -409,7 +409,10 @@ async function handleReloadInstructions() {
   }
 }
 
+let isLoadingOrderInFlight = false;
+
 async function loadOrder(opts?: { silent?: boolean }) {
+  if (opts?.silent && isLoadingOrderInFlight) return;
   const id = orderId.value;
   hasLocalOrderRecord.value = false;
 
@@ -420,6 +423,11 @@ async function loadOrder(opts?: { silent?: boolean }) {
     instructionsError.value = null;
     isReuploadingProof.value = false;
     isProofLightboxOpen.value = false;
+    proofPreviewUrl.value = null;
+    proofFileName.value = '';
+    hasSubmittedPayment.value = false;
+    uploadError.value = null;
+    paymentInstructions.value = null;
   }
 
   if (isExplicitDemo.value) {
@@ -464,6 +472,7 @@ async function loadOrder(opts?: { silent?: boolean }) {
     return;
   }
 
+  isLoadingOrderInFlight = true;
   try {
     const tokenQuery = `?token=${encodeURIComponent(resolvedToken)}`;
     const serverOrder = await request<PendingPaymentOrder>(
@@ -499,7 +508,11 @@ async function loadOrder(opts?: { silent?: boolean }) {
     }
 
     // Muat instruksi pembayaran secara eksplisit (tanpa fallback diam-diam bila gagal)
-    if (loaded.status !== 'cancelled' && loaded.paymentStatus !== 'paid') {
+    if (
+      loaded.status !== 'cancelled' &&
+      loaded.paymentStatus !== 'paid' &&
+      !(opts?.silent && paymentInstructions.value)
+    ) {
       await fetchInstructionsForOrder(id, resolvedToken, { silent: opts?.silent });
     }
 
@@ -517,6 +530,9 @@ async function loadOrder(opts?: { silent?: boolean }) {
     }
 
     order.value = loaded;
+    if (!opts?.silent && route.query.mode === 'attach-proof' && canReupload.value) {
+      isReuploadingProof.value = true;
+    }
     syncUserOrdersEntry(loaded);
     notifyV2OrdersUpdated();
 
@@ -571,6 +587,7 @@ async function loadOrder(opts?: { silent?: boolean }) {
       stopCountdown();
     }
   } finally {
+    isLoadingOrderInFlight = false;
     loadingOrder.value = false;
   }
 }
@@ -867,7 +884,7 @@ async function handleSubmitPayment() {
     return;
   }
 
-  if (resolvedRequiresProof.value) {
+  if (resolvedRequiresProof.value || isReuploadingProof.value) {
     if (!proofPreviewUrl.value) {
       uploadError.value = 'Wajib unggah foto/screenshot bukti pembayaran terlebih dahulu.';
       toastStore.error('Unggah bukti pembayaran terlebih dahulu');
@@ -908,7 +925,7 @@ async function handleSubmitPayment() {
         {
           method: 'POST',
           body: JSON.stringify({
-            paymentProofUrl: resolvedRequiresProof.value ? proofPreviewUrl.value : null,
+            paymentProofUrl: proofPreviewUrl.value || null,
             accessToken,
           }),
         },
@@ -963,15 +980,100 @@ async function handleSubmitPayment() {
         : 'Gagal mengirim konfirmasi pembayaran ke server. Silakan coba lagi.';
     uploadError.value = errMsg;
     toastStore.error('Gagal mengirim konfirmasi pembayaran', errMsg);
+    if ((err as { statusCode?: number } | null)?.statusCode === 409) {
+      void loadOrder({ silent: true });
+    }
   } finally {
     submitting.value = false;
   }
 }
 
+let paymentEventSource: EventSource | null = null;
+let activePaymentStreamKey = '';
+let paymentFallbackPollTimer: ReturnType<typeof setInterval> | null = null;
+
+function stopPaymentFallbackPolling() {
+  if (paymentFallbackPollTimer !== null) {
+    clearInterval(paymentFallbackPollTimer);
+    paymentFallbackPollTimer = null;
+  }
+}
+
+function startPaymentFallbackPolling() {
+  if (paymentFallbackPollTimer !== null) return;
+  paymentFallbackPollTimer = setInterval(() => {
+    void loadOrder({ silent: true });
+  }, 15_000);
+}
+
+function closePaymentStream() {
+  stopPaymentFallbackPolling();
+  if (paymentEventSource) {
+    paymentEventSource.close();
+    paymentEventSource = null;
+  }
+  activePaymentStreamKey = '';
+}
+
+function ensurePaymentStream() {
+  if (typeof window === 'undefined' || typeof EventSource === 'undefined') return;
+  if (
+    isExplicitDemo.value ||
+    !order.value ||
+    isPaymentConfirmed.value ||
+    order.value.status === 'cancelled' ||
+    isExpired.value
+  ) {
+    closePaymentStream();
+    return;
+  }
+
+  const orderNum = order.value.orderNumber;
+  const accessToken =
+    order.value.accessToken ||
+    queryToken.value ||
+    findStoredV2Order(orderNum)?.accessToken ||
+    '';
+  if (!orderNum || !accessToken) {
+    closePaymentStream();
+    return;
+  }
+
+  const streamKey = `${orderNum}::${accessToken}`;
+  if (paymentEventSource && activePaymentStreamKey === streamKey) return;
+
+  closePaymentStream();
+  activePaymentStreamKey = streamKey;
+  const url = `/api/v1/orders/${encodeURIComponent(orderNum)}/stream?token=${encodeURIComponent(accessToken)}`;
+  const es = new EventSource(url);
+  paymentEventSource = es;
+
+  es.onopen = () => {
+    if (paymentEventSource !== es) return;
+    stopPaymentFallbackPolling();
+  };
+
+  es.onerror = () => {
+    if (paymentEventSource !== es) return;
+    startPaymentFallbackPolling();
+  };
+
+  es.addEventListener('order_update', () => {
+    if (paymentEventSource !== es) return;
+    void loadOrder({ silent: true });
+  });
+}
+
 function handleWindowSync() {
   syncOperationalSettings();
   if (order.value || orderNotFound.value) {
-    void loadOrder({ silent: Boolean(order.value) });
+    void loadOrder({ silent: true });
+  }
+}
+
+function handleVisibilitySync() {
+  if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+    handleWindowSync();
   }
 }
 
@@ -991,8 +1093,22 @@ watch(isProofLightboxOpen, (open) => {
 });
 
 watch(orderId, () => {
+  closePaymentStream();
   void loadOrder();
 });
+
+watch(
+  () => [
+    order.value?.orderNumber,
+    order.value?.status,
+    order.value?.paymentStatus,
+    isExpired.value,
+    queryToken.value,
+  ],
+  () => {
+    ensurePaymentStream();
+  },
+);
 
 onMounted(() => {
   syncOperationalSettings();
@@ -1002,14 +1118,17 @@ onMounted(() => {
   void loadOrder();
   window.addEventListener('focus', handleWindowSync);
   window.addEventListener('storage', handleWindowSync);
+  document.addEventListener('visibilitychange', handleVisibilitySync);
 });
 
 onUnmounted(() => {
+  closePaymentStream();
   stopCountdown();
   clearCopyResetTimer();
   window.removeEventListener('keydown', handleProofLightboxKeydown);
   window.removeEventListener('focus', handleWindowSync);
   window.removeEventListener('storage', handleWindowSync);
+  document.removeEventListener('visibilitychange', handleVisibilitySync);
 });
 </script>
 
@@ -1424,7 +1543,7 @@ onUnmounted(() => {
           (isExpired && !canReupload) ||
           (isQris && !resolvedQrisImageUrl) ||
           (isBankTransfer && !hasConfiguredBankAccount) ||
-          (resolvedRequiresProof && !proofPreviewUrl)
+          ((resolvedRequiresProof || isReuploadingProof) && !proofPreviewUrl)
         "
         class="w-full h-12 rounded-full bg-[#0F3822] text-white text-sm font-extrabold flex items-center justify-center gap-2 hover:bg-[#174E31] active:scale-[0.98] disabled:bg-gray-200 disabled:text-gray-400 disabled:hover:bg-gray-200 disabled:shadow-none disabled:cursor-not-allowed transition-[background-color,transform] cursor-pointer shadow-sm"
       >

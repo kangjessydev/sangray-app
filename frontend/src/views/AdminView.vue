@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import {
   AlertCircle,
+  Eye,
+  EyeOff,
   LayoutDashboard,
   LogIn,
   RefreshCw,
@@ -11,6 +14,7 @@ import {
 } from 'lucide-vue-next';
 import StaffPageHeader from '@/components/StaffPageHeader.vue';
 import { formatRupiah } from '@/api/client';
+import { subscribeAdminOrderStream } from '@/composables/useAdminOrderStream';
 import { useAuthStore } from '@/stores/auth';
 import {
   fetchAdminAnalyticsOverview,
@@ -27,8 +31,8 @@ import DashboardTopMenuStrip from '@/components/admin/dashboard/DashboardTopMenu
 import DashboardRevenueChart from '@/components/admin/dashboard/DashboardRevenueChart.vue';
 import DashboardCompositionDonuts from '@/components/admin/dashboard/DashboardCompositionDonuts.vue';
 import DashboardTablesSection from '@/components/admin/dashboard/DashboardTablesSection.vue';
-import AccountBroadcastNotificationsSheet from '@/components/admin/account/AccountBroadcastNotificationsSheet.vue';
 
+const router = useRouter();
 const authStore = useAuthStore();
 
 const RANGE_OPTIONS: Array<{ value: AnalyticsRange; label: string }> = [
@@ -40,7 +44,14 @@ const RANGE_OPTIONS: Array<{ value: AnalyticsRange; label: string }> = [
 const selectedRange = ref<AnalyticsRange>('7d');
 const isLoading = ref(false);
 const fetchError = ref<string | null>(null);
-const isBroadcastSheetOpen = ref(false);
+const showRevenue = ref(true);
+
+const displayRevenue = computed(() =>
+  showRevenue.value ? formatRupiah(overview.value.kpi.totalRevenue) : 'Rp •••••••',
+);
+const displayPreviousRevenue = computed(() =>
+  showRevenue.value ? formatRupiah(overview.value.kpi.previousRevenue) : 'Rp •••••••',
+);
 
 const overview = ref<AdminAnalyticsOverview>({
   range: '7d',
@@ -77,7 +88,7 @@ const ratingSummary = ref<V2RatingSummary>({
 const staffName = computed(
   () => authStore.user?.fullName || authStore.user?.name || 'Admin Sangray',
 );
-const staffRole = computed(() => authStore.user?.role || 'staff');
+const staffRole = computed(() => authStore.user?.role || 'owner');
 
 const growthBadge = computed(() => {
   const pct = overview.value.kpi.revenueGrowthPct;
@@ -93,8 +104,11 @@ const growthBadge = computed(() => {
   return { text: '0%', cls: 'bg-gray-100 text-gray-600', up: null };
 });
 
+let fetchSeq = 0;
+
 async function fetchDashboard(range = selectedRange.value) {
-  if (!authStore.isAuthenticated || isLoading.value) return;
+  if (!authStore.isAuthenticated) return;
+  const currentSeq = ++fetchSeq;
   isLoading.value = true;
   fetchError.value = null;
 
@@ -103,6 +117,7 @@ async function fetchDashboard(range = selectedRange.value) {
       fetchAdminAnalyticsOverview(range),
       fetchAdminRatingSummaryFromApi(),
     ]);
+    if (currentSeq !== fetchSeq) return;
 
     if (analyticsRes.status === 'fulfilled') {
       overview.value = analyticsRes.value;
@@ -115,9 +130,13 @@ async function fetchDashboard(range = selectedRange.value) {
 
     if (ratingRes.status === 'fulfilled') {
       ratingSummary.value = ratingRes.value;
+    } else {
+      console.warn('[AdminView] Gagal memuat ringkasan ulasan:', ratingRes.reason);
     }
   } finally {
-    isLoading.value = false;
+    if (currentSeq === fetchSeq) {
+      isLoading.value = false;
+    }
   }
 }
 
@@ -127,21 +146,49 @@ function selectRange(next: AnalyticsRange) {
   void fetchDashboard(next);
 }
 
+let unsubscribeAdminStream: (() => void) | null = null;
+let streamDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
 function handleWindowFocus() {
   if (!isLoading.value) {
     void fetchDashboard();
   }
 }
 
+function handleVisibilityChange() {
+  if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+    handleWindowFocus();
+  }
+}
+
 onMounted(() => {
   if (authStore.isAuthenticated) {
     void fetchDashboard();
+    unsubscribeAdminStream = subscribeAdminOrderStream(() => {
+      if (streamDebounceTimer !== null) {
+        clearTimeout(streamDebounceTimer);
+      }
+      streamDebounceTimer = setTimeout(() => {
+        streamDebounceTimer = null;
+        if (!isLoading.value && authStore.isAuthenticated) {
+          void fetchDashboard();
+        }
+      }, 500);
+    });
     window.addEventListener('focus', handleWindowFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
   }
 });
 
 onUnmounted(() => {
+  if (streamDebounceTimer !== null) {
+    clearTimeout(streamDebounceTimer);
+    streamDebounceTimer = null;
+  }
+  unsubscribeAdminStream?.();
+  unsubscribeAdminStream = null;
   window.removeEventListener('focus', handleWindowFocus);
+  document.removeEventListener('visibilitychange', handleVisibilityChange);
 });
 </script>
 
@@ -159,10 +206,10 @@ onUnmounted(() => {
       </div>
       <h1 class="text-xl font-bold text-gray-900">Akses Khusus Staf</h1>
       <p class="text-sm text-gray-600 mt-1.5 max-w-xs">
-        Silakan masuk menggunakan akun kasir atau owner untuk melihat laporan &amp; overview bisnis.
+        Silakan masuk menggunakan akun owner untuk melihat laporan &amp; overview bisnis.
       </p>
       <RouterLink
-        to="/staff-login"
+        to="/login"
         class="mt-6 h-11 px-6 rounded-full bg-[#0F3822] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-[#0b2a19] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#0F3822]"
       >
         Masuk ke Panel Staf
@@ -197,7 +244,7 @@ onUnmounted(() => {
           :active-orders-count="overview.kpi.activeOrders"
           :available-menu-count="overview.kpi.availableMenuCount"
           :active-promo-count="overview.kpi.activePromoCount"
-          @open-broadcast="isBroadcastSheetOpen = true"
+          @open-broadcast="router.push('/admin/broadcasts')"
         />
 
         <!-- 2. Filter Periode Laporan -->
@@ -205,16 +252,22 @@ onUnmounted(() => {
           <h2 class="text-xs font-black uppercase tracking-wider text-gray-500 px-1">
             Ringkasan Bisnis
           </h2>
-          <div class="inline-flex p-1 rounded-full bg-white border border-gray-200/80 shadow-2xs">
+          <div
+            role="tablist"
+            aria-label="Pilih periode laporan"
+            class="inline-flex p-1 rounded-full bg-[#E8ECE9]"
+          >
             <button
               v-for="opt in RANGE_OPTIONS"
               :key="opt.value"
               type="button"
+              role="tab"
+              :aria-selected="selectedRange === opt.value"
               @click="selectRange(opt.value)"
-              class="h-8 px-3 rounded-full text-[11px] font-extrabold transition-[background-color,color] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
+              class="h-9 px-3 rounded-full text-[11px] font-extrabold transition-[background-color,color] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
               :class="
                 selectedRange === opt.value
-                  ? 'bg-[#0F3822] text-white'
+                  ? 'bg-white text-gray-900 shadow-xs'
                   : 'text-gray-600 hover:text-gray-900'
               "
             >
@@ -237,9 +290,20 @@ onUnmounted(() => {
           <!-- Omzet -->
           <div class="col-span-2 bg-[#0F3822] text-white rounded-3xl p-4 shadow-sm">
             <div class="flex items-center justify-between gap-2">
-              <span class="text-[11px] font-semibold text-emerald-100/90">
-                Total Omzet (Selesai)
-              </span>
+              <div class="flex items-center gap-1.5">
+                <span class="text-[11px] font-semibold text-emerald-100/90">
+                  Total Omzet (Selesai)
+                </span>
+                <button
+                  type="button"
+                  class="p-1 rounded-full text-emerald-100/80 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                  :aria-label="showRevenue ? 'Sembunyikan omzet' : 'Tampilkan omzet'"
+                  @click="showRevenue = !showRevenue"
+                >
+                  <Eye v-if="showRevenue" class="h-3.5 w-3.5" aria-hidden="true" />
+                  <EyeOff v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
               <span
                 class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black tabular-nums"
                 :class="growthBadge.cls"
@@ -250,10 +314,10 @@ onUnmounted(() => {
               </span>
             </div>
             <p class="mt-1.5 text-2xl font-black tracking-tight tabular-nums">
-              {{ formatRupiah(overview.kpi.totalRevenue) }}
+              {{ displayRevenue }}
             </p>
             <p class="mt-1 text-[11px] text-emerald-100/75 tabular-nums">
-              Periode sebelumnya: {{ formatRupiah(overview.kpi.previousRevenue) }}
+              Periode sebelumnya: {{ displayPreviousRevenue }}
             </p>
           </div>
 
@@ -277,9 +341,14 @@ onUnmounted(() => {
             </p>
             <div class="flex items-center gap-1 text-[10px] font-bold text-amber-700 tabular-nums">
               <Star class="h-3 w-3 fill-amber-400 text-amber-400 shrink-0" aria-hidden="true" />
-              <span>{{ ratingSummary.displayRating.toFixed(1) }}</span>
-              <span class="text-gray-400 font-medium">
-                ({{ ratingSummary.realReviewCount }} ulasan)
+              <template v-if="ratingSummary.realReviewCount > 0">
+                <span>{{ ratingSummary.displayRating.toFixed(1) }}</span>
+                <span class="text-gray-600 font-medium">
+                  ({{ ratingSummary.realReviewCount }} ulasan)
+                </span>
+              </template>
+              <span v-else class="text-gray-600 font-medium">
+                Belum ada ulasan
               </span>
             </div>
           </div>
@@ -304,9 +373,6 @@ onUnmounted(() => {
           :recent-orders="overview.recentOrders"
         />
       </main>
-
-      <!-- Sheet Broadcast Langsung dari Top Menu Strip -->
-      <AccountBroadcastNotificationsSheet v-model:open="isBroadcastSheetOpen" />
     </template>
   </div>
 </template>

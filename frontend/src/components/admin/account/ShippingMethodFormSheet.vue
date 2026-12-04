@@ -6,6 +6,7 @@ import NumericField from '@/components/NumericField.vue';
 import TimePickerField from '@/components/TimePickerField.vue';
 import { formatRupiah } from '@/api/client';
 import { useToastStore } from '@/stores/toast';
+import { isStartBeforeEndTime } from '@/utils/operationalStorage';
 import {
   createAdminShippingMethod,
   simulateAdminShippingPricing,
@@ -210,16 +211,18 @@ function buildPricingConfig(): ShippingPricingConfig {
   if (form.pricingMode === 'free') {
     return {};
   }
-  const peakHour = {
-    enabled: form.peakEnabled,
-    startTime: form.peakStartTime,
-    endTime: form.peakEndTime,
-    surcharge: Math.max(0, Math.round(Number(form.peakSurcharge) || 0)),
-  };
+  const peakHour = form.peakEnabled
+    ? {
+        enabled: true,
+        startTime: form.peakStartTime,
+        endTime: form.peakEndTime,
+        surcharge: Math.max(0, Math.round(Number(form.peakSurcharge) || 0)),
+      }
+    : undefined;
   if (form.pricingMode === 'flat') {
     return {
       flatFee: Math.max(0, Math.round(Number(form.flatFee) || 0)),
-      peakHour,
+      ...(peakHour ? { peakHour } : {}),
     };
   }
   if (form.pricingMode === 'distance_base_per_km') {
@@ -228,7 +231,7 @@ function buildPricingConfig(): ShippingPricingConfig {
       includedDistanceM: Math.max(0, Math.round(Number(form.includedDistanceM) || 0)),
       pricePerKm: Math.max(0, Math.round(Number(form.pricePerKm) || 0)),
       roundingIncrement: Math.max(100, Math.round(Number(form.roundingIncrement) || 1000)),
-      peakHour,
+      ...(peakHour ? { peakHour } : {}),
     };
   }
   return {
@@ -238,7 +241,7 @@ function buildPricingConfig(): ShippingPricingConfig {
       maxDistanceM: Math.max(1, Math.round(Number(t.maxDistanceM) || 1000)),
       fee: Math.max(0, Math.round(Number(t.fee) || 0)),
     })),
-    peakHour,
+    ...(peakHour ? { peakHour } : {}),
   };
 }
 
@@ -295,6 +298,24 @@ async function handleSubmit() {
   if (isSaving.value) return;
   if (form.name.trim().length < 2) {
     toastStore.error('Nama layanan pengiriman minimal 2 karakter.');
+    return;
+  }
+
+  if (form.fulfillmentKind !== 'pickup') {
+    if (form.maxDistanceKm.trim()) {
+      const parsedDist = Number(form.maxDistanceKm);
+      if (!Number.isFinite(parsedDist) || parsedDist <= 0) {
+        toastStore.error('Jarak maksimum harus lebih besar dari 0 km (atau kosongkan untuk tanpa batas).');
+        return;
+      }
+    }
+    if (!isStartBeforeEndTime(form.startTime, form.endTime)) {
+      toastStore.error('Jam tutup layanan pengiriman harus lebih besar dari jam buka.');
+      return;
+    }
+  }
+  if (form.pricingMode !== 'free' && form.peakEnabled && !isStartBeforeEndTime(form.peakStartTime, form.peakEndTime)) {
+    toastStore.error('Jam selesai jam sibuk harus lebih besar dari jam mulai.');
     return;
   }
 

@@ -1,6 +1,6 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { formatRupiah, request } from '@/api/client';
+import { ApiError, formatRupiah, request } from '@/api/client';
 import { useCartStore } from '@/stores/cart';
 import { useToastStore } from '@/stores/toast';
 import { fetchPublicCatalog, isUuid, type V2CatalogProduct } from '@/utils/catalogApi';
@@ -277,6 +277,8 @@ export function useOrdersHistory() {
     }, FALLBACK_POLL_MS);
   }
 
+  const unrecoverableOrderNumbers = new Set<string>();
+
   function syncLiveStreams() {
     if (typeof window === 'undefined') return;
     if (devPreviewMode.value) {
@@ -287,7 +289,8 @@ export function useOrdersHistory() {
     const activeTargets = ongoingOrders.value.filter(
       (o) =>
         Boolean(o.orderNumber && o.accessToken?.trim()) &&
-        !isTerminalOrderStatus(o.status),
+        !isTerminalOrderStatus(o.status) &&
+        !unrecoverableOrderNumbers.has(o.orderNumber),
     );
 
     if (activeTargets.length === 0) {
@@ -414,7 +417,8 @@ export function useOrdersHistory() {
       .filter(
         (o) =>
           Boolean(o?.orderNumber && o?.accessToken?.trim()) &&
-          !isTerminalOrderStatus(o.status),
+          !isTerminalOrderStatus(o.status) &&
+          !unrecoverableOrderNumbers.has(o.orderNumber),
       )
       .slice(0, 25);
 
@@ -453,9 +457,25 @@ export function useOrdersHistory() {
 
         if (controller.signal.aborted) return;
 
-        for (const res of batchResults) {
+        for (let resIdx = 0; resIdx < batchResults.length; resIdx += 1) {
+          const res = batchResults[resIdx];
           if (res.status === 'rejected') {
             if (isAbortError(res.reason)) return;
+            if (
+              res.reason instanceof ApiError &&
+              (res.reason.statusCode === 401 || res.reason.statusCode === 404)
+            ) {
+              const failedOrderNum = batch[resIdx]?.orderNumber;
+              if (failedOrderNum) {
+                unrecoverableOrderNumbers.add(failedOrderNum);
+                const existingStream = liveStreams.get(failedOrderNum);
+                if (existingStream) {
+                  existingStream.es.close();
+                  liveStreams.delete(failedOrderNum);
+                }
+                streamErrors.delete(failedOrderNum);
+              }
+            }
             failedCount += 1;
             continue;
           }
@@ -479,7 +499,17 @@ export function useOrdersHistory() {
       if (controller.signal.aborted) return;
 
       if (updatedByOrderNumber.size > 0) {
-        const nextList = rawList.map((entry) => {
+        let latestRawList = rawList;
+        try {
+          const latestRaw = localStorage.getItem('sangray_v2_user_orders');
+          const latestParsed = latestRaw ? JSON.parse(latestRaw) : null;
+          if (Array.isArray(latestParsed)) {
+            latestRawList = latestParsed;
+          }
+        } catch {
+          // Gunakan snapshot awal jika JSON storage sementara tidak valid
+        }
+        const nextList = latestRawList.map((entry) => {
           const fresh = updatedByOrderNumber.get(entry.orderNumber);
           return fresh ? { ...entry, ...fresh } : entry;
         });

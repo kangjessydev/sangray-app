@@ -28,7 +28,7 @@ interface MockAdminRow {
   email: string;
   passwordHash: string;
   fullName: string;
-  role: 'owner' | 'manager' | 'staff' | 'courier';
+  role: 'owner' | 'courier';
   isActive: boolean;
   tokenVersion: number;
   lastLoginAt: Date | null;
@@ -158,7 +158,7 @@ function createStatefulMockDb(users: MockAdminRow[]): DrizzleDb {
 class RbacTestController {
   @Get('admin-only')
   @UseGuards(AdminAuthGuard, RolesGuard)
-  @Roles('owner', 'manager', 'staff')
+  @Roles('owner')
   adminOnly(@ExecutionContextUser() user: AdminProfile) {
     return { area: 'admin', role: user.role, uiRole: user.uiRole };
   }
@@ -245,11 +245,11 @@ describe('Auth Module — HttpOnly Cookie, RolesGuard, & Security Hardening (Tah
       assert.equal(prodService.isProduction(), true);
     });
 
-    it('mapStaffUiRole memetakan courier -> COURIER dan role lain -> ADMIN', () => {
+    it('mapStaffUiRole memetakan owner -> ADMIN dan role lain -> COURIER', () => {
       assert.equal(mapStaffUiRole('courier'), 'COURIER');
       assert.equal(mapStaffUiRole('owner'), 'ADMIN');
-      assert.equal(mapStaffUiRole('manager'), 'ADMIN');
-      assert.equal(mapStaffUiRole('staff'), 'ADMIN');
+      assert.equal(mapStaffUiRole('manager'), 'COURIER');
+      assert.equal(mapStaffUiRole('staff'), 'COURIER');
     });
   });
 

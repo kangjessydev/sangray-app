@@ -134,6 +134,9 @@ export function useCheckoutPromosAndExitIntent(options: UseCheckoutPromosOptions
       return;
     }
 
+    const getCartPoBatchId = (): string | null =>
+      cartStore.items.find((item) => item.isPreorder && item.poBatchId)?.poBatchId ?? null;
+
     const reqId = ++promoEvalSeq;
     isEvaluatingPromos.value = true;
     try {
@@ -145,9 +148,16 @@ export function useCheckoutPromosAndExitIntent(options: UseCheckoutPromosOptions
         paymentMethodCode: paymentMethodCode.value,
         voucherCode: appliedPromoCode.value,
         exitIntentClaimed: exitIntentClaimed.value,
+        poBatchId: getCartPoBatchId(),
       });
       if (reqId !== promoEvalSeq) return;
       serverPromoEvaluation.value = result;
+      if (appliedPromoCode.value && result.voucherError) {
+        promoError.value = result.voucherError;
+        appliedPromoCode.value = null;
+        saveSelectedCheckoutVoucherCode(null);
+        toastStore.error('Voucher Dilepas', result.voucherError);
+      }
     } catch {
       // Jika evaluasi server gagal sementara, reset agar fallback lokal aktif sesuai state terbaru
       if (reqId === promoEvalSeq) {
@@ -281,6 +291,8 @@ export function useCheckoutPromosAndExitIntent(options: UseCheckoutPromosOptions
         paymentMethodCode: paymentMethodCode.value,
         voucherCode: clean,
         exitIntentClaimed: exitIntentClaimed.value,
+        poBatchId:
+          cartStore.items.find((item) => item.isPreorder && item.poBatchId)?.poBatchId ?? null,
       });
       if (reqId !== promoEvalSeq) return;
 
@@ -455,6 +467,7 @@ export function useCheckoutPromosAndExitIntent(options: UseCheckoutPromosOptions
 
   return {
     v2Promos,
+    isEvaluatingPromos,
     isPromoSheetOpen,
     promoInput,
     appliedPromoCode,

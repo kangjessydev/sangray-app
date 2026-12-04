@@ -536,7 +536,7 @@ export class PublicPaymentsController {
 
 @Controller('admin/payments')
 @UseGuards(AdminAuthGuard, RolesGuard)
-@Roles('owner', 'manager', 'staff')
+@Roles('owner')
 export class AdminPaymentsController {
   constructor(private readonly paymentsService: PaymentsService) {}
 
@@ -546,7 +546,6 @@ export class AdminPaymentsController {
   }
 
   @Put('settings')
-  @Roles('owner', 'manager')
   updateSettings(
     @Body(new ZodValidationPipe(updatePaymentSettingsSchema)) dto: UpdatePaymentSettingsDto,
   ) {
@@ -579,12 +578,11 @@ export class PublicPaymentMethodsController {
 
 @Controller('admin/payment-methods')
 @UseGuards(AdminAuthGuard, RolesGuard)
-@Roles('owner', 'manager')
+@Roles('owner')
 export class AdminPaymentMethodsController {
   constructor(private readonly paymentMethodsService: PaymentMethodsService) {}
 
   @Get()
-  @Roles('owner', 'manager', 'staff')
   listAll() {
     return this.paymentMethodsService.listAdmin();
   }

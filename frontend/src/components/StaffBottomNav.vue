@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { Bike, Home, ReceiptText, User, Utensils } from 'lucide-vue-next';
 import { useRoute, useRouter } from 'vue-router';
+import { useAuthStore } from '../stores/auth';
 
 const route = useRoute();
 const router = useRouter();
+const authStore = useAuthStore();
 
 const staffNavItems = [
   { label: 'Beranda', path: '/admin', icon: Home },
@@ -12,6 +15,13 @@ const staffNavItems = [
   { label: 'Kurir', path: '/kurir', icon: Bike },
   { label: 'Akun', path: '/admin/account', icon: User },
 ] as const;
+
+const visibleNavItems = computed(() => {
+  if (authStore.adminUser?.uiRole === 'COURIER') {
+    return staffNavItems.filter((item) => item.path === '/kurir' || item.path === '/admin/account');
+  }
+  return staffNavItems;
+});
 
 function isTabActive(path: string) {
   const current = route.path.replace(/\/+$/, '') || '/';
@@ -25,7 +35,7 @@ function isTabActive(path: string) {
     aria-label="Navigasi Staff v2"
   >
     <button
-      v-for="item in staffNavItems"
+      v-for="item in visibleNavItems"
       :key="item.path"
       type="button"
       @click="router.push(item.path)"

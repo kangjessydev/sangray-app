@@ -113,6 +113,20 @@
       "when": 1796055000000,
       "tag": "0015_fix_p1d_auth_lockout_and_courier_fk",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796180000000,
+      "tag": "0016_two_roles_owner_courier",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796209000000,
+      "tag": "0017_notifications_query_indexes",
+      "breakpoints": true
     }
   ]
 }

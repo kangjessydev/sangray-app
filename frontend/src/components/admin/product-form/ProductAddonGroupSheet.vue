@@ -232,8 +232,8 @@ function handleSave() {
   }
 
   const minSel = Math.max(0, Math.floor(Number(groupDraft.value.minSelections) || 0));
-  if (minSel >= 1 && groupDraft.value.options.length === 0) {
-    toastStore.error('Grup opsi wajib minimal harus memiliki 1 opsi.');
+  if (minSel >= 1 && groupDraft.value.options.length < minSel) {
+    toastStore.error(`Grup opsi ini mewajibkan minimal ${minSel} pilihan opsi.`);
     return;
   }
 

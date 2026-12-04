@@ -72,11 +72,7 @@ const showStepper = computed(
 
 const canReuploadProof = computed(() => {
   if (!props.isAwaitingPaymentVerification) return false;
-  if (typeof props.orderData?.paymentMethodSnapshot?.requiresProof === 'boolean') {
-    return props.orderData.paymentMethodSnapshot.requiresProof;
-  }
-  const code = props.orderData?.paymentMethodCodeSnapshot || props.orderData?.paymentMethodCode || '';
-  return code === 'bank_transfer' || code === 'gopay_qris';
+  return paymentMethodArchetype.value !== 'pay_on_fulfillment';
 });
 
 const paymentMethodLabel = computed(() => {
@@ -119,9 +115,17 @@ const paymentDeadlineWib = computed(() => {
   }
 });
 
+const hasAnyProof = computed(() =>
+  Boolean(props.orderData?.hasPaymentProof || props.orderData?.paymentProofUrl),
+);
+
 const heroHeadline = computed(() => {
   if (props.isAwaitingPaymentUnpaid) return 'Selesaikan pembayaranmu';
-  if (props.isAwaitingPaymentVerification) return 'Bukti pembayaran diterima';
+  if (props.isAwaitingPaymentVerification) {
+    return hasAnyProof.value
+      ? 'Bukti pembayaran diterima'
+      : 'Konfirmasi pembayaran diterima';
+  }
   if (isCancelled.value) {
     return props.isPaymentExpired ? 'Waktu pembayaran habis' : 'Pesanan dibatalkan';
   }
@@ -330,6 +334,22 @@ const timelineSteps = computed(() => {
           <span>Bayar sebelum {{ paymentDeadlineWib }}</span>
         </div>
 
+        <!-- Info Jadwal Pengantaran (Khusus Pesanan Terjadwal) -->
+        <div
+          v-if="
+            orderData?.deliveryTimingType === 'scheduled' &&
+            orderData?.scheduledSlotLabel &&
+            !isCancelled &&
+            !isCompleted
+          "
+          class="pt-0.5"
+        >
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F7FAF8] border border-gray-200/80 text-[11px] font-bold text-gray-800 tabular-nums">
+            <Clock class="h-3 w-3 text-[#0F3822] shrink-0" />
+            <span>Jadwal: {{ orderData.scheduledSlotLabel }}</span>
+          </span>
+        </div>
+
         <!-- ETA Tunggal (Khusus Pesanan Aktif) -->
         <div
           v-if="showStepper && !isCompleted"
@@ -410,10 +430,11 @@ const timelineSteps = computed(() => {
 
     <!-- Ringkas Bukti Terkirim (Datar, menyatu dengan kartu — Khusus Verifying) -->
     <div
-      v-if="isAwaitingPaymentVerification && orderData.paymentProofUrl"
+      v-if="isAwaitingPaymentVerification && hasAnyProof"
       class="pt-3 border-t border-gray-100 flex items-center gap-3"
     >
       <button
+        v-if="orderData.paymentProofUrl"
         type="button"
         @click="isProofLightboxOpen = true"
         aria-label="Lihat bukti pembayaran yang dikirim"
@@ -425,13 +446,23 @@ const timelineSteps = computed(() => {
           class="h-full w-full object-cover"
         />
       </button>
+      <div
+        v-else
+        class="h-10 w-10 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0"
+        aria-hidden="true"
+      >
+        <Check class="h-4 w-4 stroke-[2.5]" />
+      </div>
       <div class="min-w-0 flex-1">
-        <p class="text-xs font-bold text-gray-900 leading-snug">Bukti pembayaran</p>
+        <p class="text-xs font-bold text-gray-900 leading-snug">
+          {{ orderData.paymentProofUrl ? 'Bukti pembayaran' : 'Bukti pembayaran tersimpan' }}
+        </p>
         <p class="text-[11px] text-gray-500 tabular-nums">
           {{ submittedTimeWib ? `Terkirim ${submittedTimeWib}` : 'Sudah diterima sistem' }}
         </p>
       </div>
       <button
+        v-if="orderData.paymentProofUrl"
         type="button"
         @click="isProofLightboxOpen = true"
         class="px-2.5 py-1 rounded-full text-xs font-bold text-[#0F3822] hover:bg-[#EFF5F1] transition-colors cursor-pointer shrink-0"
@@ -449,10 +480,10 @@ const timelineSteps = computed(() => {
         v-if="canReuploadProof"
         type="button"
         @click="emit('reuploadProof')"
-        class="flex-1 h-10 px-3 rounded-full bg-[#F7FAF8] border border-gray-200 text-gray-800 text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#EFF5F1] active:scale-[0.98] transition-[background-color,transform] cursor-pointer"
+        class="flex-1 h-10 px-3 rounded-full bg-[#F7FAF8] border border-gray-200 text-gray-800 text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap hover:bg-[#EFF5F1] active:scale-[0.98] transition-[background-color,transform] cursor-pointer"
       >
-        <Upload class="h-3.5 w-3.5 text-[#0F3822]" />
-        <span>Ganti Bukti</span>
+        <Upload class="h-3.5 w-3.5 text-[#0F3822] shrink-0" />
+        <span>{{ hasAnyProof ? 'Ganti Bukti' : 'Lampirkan Bukti' }}</span>
       </button>
 
       <a
@@ -592,7 +623,19 @@ const timelineSteps = computed(() => {
       v-if="orderData.statusHistories && orderData.statusHistories.length > 0"
       class="pt-3 border-t border-gray-100 text-xs space-y-0.5"
     >
-      <p class="font-semibold text-gray-800 leading-snug">
+      <p
+        v-if="
+          !isAwaitingPaymentVerification &&
+          !(
+            isCompleted &&
+            orderData.completionNotes &&
+            String(orderData.statusHistories[0].note || '')
+              .trim()
+              .toLowerCase() === String(orderData.completionNotes).trim().toLowerCase()
+          )
+        "
+        class="font-semibold text-gray-800 leading-snug"
+      >
         {{ orderData.statusHistories[0].note || 'Pesanan sedang diproses' }}
       </p>
       <p class="text-[11px] text-gray-500">

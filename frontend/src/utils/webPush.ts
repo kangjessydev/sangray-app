@@ -10,6 +10,7 @@ export type WebPushStatus =
   | 'unsupported'
   | 'ios_needs_install'
   | 'server_disabled'
+  | 'server_error'
   | 'denied'
   | 'unsubscribed'
   | 'subscribed';
@@ -69,7 +70,7 @@ export async function inspectWebPushStatus(): Promise<{
   try {
     vapid = await fetchVapidPublicKey();
   } catch {
-    return { status: 'server_disabled', vapidPublicKey: null };
+    return { status: 'server_error', vapidPublicKey: null };
   }
 
   if (!vapid.enabled || !vapid.publicKey) {
@@ -108,7 +109,16 @@ export async function enableWebPush(params: {
     };
   }
 
-  const vapid = await fetchVapidPublicKey();
+  let vapid: { enabled: boolean; publicKey: string | null };
+  try {
+    vapid = await fetchVapidPublicKey();
+  } catch {
+    return {
+      ok: false,
+      status: 'server_error',
+      message: 'Gagal terhubung ke server notifikasi. Coba lagi beberapa saat.',
+    };
+  }
   if (!vapid.enabled || !vapid.publicKey) {
     return {
       ok: false,
@@ -134,10 +144,28 @@ export async function enableWebPush(params: {
 
   let subscription = await reg.pushManager.getSubscription();
   if (!subscription) {
-    subscription = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(vapid.publicKey),
-    });
+    try {
+      subscription = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(vapid.publicKey),
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+      const name = err instanceof Error ? err.name : '';
+      if (
+        msg.includes('push service not available') ||
+        msg.includes('push service error') ||
+        name === 'AbortError'
+      ) {
+        return {
+          ok: false,
+          status: 'unsupported',
+          message:
+            'Layanan push tidak tersedia di browser ini. Gunakan Chrome/Firefox/Edge atau aktifkan Google Push Services di pengaturan Brave.',
+        };
+      }
+      throw err;
+    }
   }
 
   const json = subscription.toJSON();

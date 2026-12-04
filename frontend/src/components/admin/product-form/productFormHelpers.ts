@@ -61,40 +61,6 @@ export function parseDigits(val: string, allowNegative = false): number | null {
   return isNeg ? -num : num;
 }
 
-export function formatReviewCountLabel(raw: string | number | null | undefined): string | null {
-  const digits = String(raw ?? '').replace(/\D/g, '');
-  if (!digits) return null;
-  const n = Number(digits);
-  if (!Number.isFinite(n) || n <= 0) return null;
-  if (n < 1000) return `${n} ulasan`;
-  if (n < 1_000_000) {
-    const k = Math.floor((n / 1000) * 10) / 10;
-    return `${k}rb ulasan`;
-  }
-  const m = Math.floor((n / 1_000_000) * 10) / 10;
-  return `${m}jt ulasan`;
-}
-
-export function parseReviewCountLabelToDigits(label: string | null | undefined): string {
-  const s = String(label ?? '').trim().toLowerCase();
-  if (!s) return '';
-  const match = s.match(/^([\d.,]+)\s*(jt|juta|rb|ribu)?/);
-  if (!match) return '';
-  const numPart = match[1];
-  const unit = match[2];
-  let parsed = 0;
-  if (unit === 'jt' || unit === 'juta') {
-    parsed = Math.round(parseFloat(numPart.replace(',', '.')) * 1_000_000);
-  } else if (unit === 'rb' || unit === 'ribu') {
-    parsed = Math.round(parseFloat(numPart.replace(',', '.')) * 1_000);
-  } else {
-    const digitsOnly = numPart.replace(/\D/g, '');
-    parsed = digitsOnly ? Number(digitsOnly) : 0;
-  }
-  if (!Number.isFinite(parsed) || parsed <= 0) return '';
-  return formatThousands(parsed);
-}
-
 export function makeTempId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }

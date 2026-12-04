@@ -26,6 +26,37 @@ export interface PushDispatchSummary {
   deactivated: number;
 }
 
+const PUSH_BATCH_SIZE = 50;
+const PUSH_TIMEOUT_MS = 5000;
+
+export function sanitizeNotificationLimit(raw: unknown, fallback = 50): number {
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  const truncated = Math.trunc(n);
+  if (truncated < 1) return fallback;
+  return Math.min(truncated, 100);
+}
+
+function toPublicNotification(row: typeof notifications.$inferSelect) {
+  return {
+    id: row.id,
+    audience: row.audience,
+    category: row.category,
+    title: row.title,
+    body: row.body,
+    imageUrl: row.imageUrl,
+    targetPath: row.targetPath,
+    isPinned: row.isPinned,
+    orderId: row.orderId,
+    promotionId: row.promotionId,
+    bannerId: row.bannerId,
+    isRead: row.isRead,
+    readAt: row.readAt,
+    expiresAt: row.expiresAt,
+    createdAt: row.createdAt,
+  };
+}
+
 export interface WebPushPayload {
   title: string;
   body: string;
@@ -87,7 +118,7 @@ export class NotificationsService implements OnModuleInit {
     limit?: number;
   }) {
     const now = new Date();
-    const limit = Math.min(Math.max(Number(params?.limit) || 50, 1), 100);
+    const limit = sanitizeNotificationLimit(params?.limit, 50);
     const conditions = [
       eq(notifications.audience, 'guest_broadcast'),
       or(isNull(notifications.expiresAt), gte(notifications.expiresAt, now)),
@@ -110,12 +141,30 @@ export class NotificationsService implements OnModuleInit {
       }
     }
 
-    return this.db
-      .select()
+    const rows = await this.db
+      .select({
+        id: notifications.id,
+        audience: notifications.audience,
+        category: notifications.category,
+        title: notifications.title,
+        body: notifications.body,
+        imageUrl: notifications.imageUrl,
+        targetPath: notifications.targetPath,
+        isPinned: notifications.isPinned,
+        orderId: notifications.orderId,
+        promotionId: notifications.promotionId,
+        bannerId: notifications.bannerId,
+        isRead: notifications.isRead,
+        readAt: notifications.readAt,
+        expiresAt: notifications.expiresAt,
+        createdAt: notifications.createdAt,
+      })
       .from(notifications)
       .where(and(...conditions))
       .orderBy(desc(notifications.isPinned), desc(notifications.createdAt))
       .limit(limit);
+
+    return rows.map((r) => toPublicNotification(r as typeof notifications.$inferSelect));
   }
 
   async listGuestOrderNotifications(dto: GuestOrderNotificationsDto) {
@@ -156,8 +205,24 @@ export class NotificationsService implements OnModuleInit {
       return [];
     }
 
-    return this.db
-      .select()
+    const rows = await this.db
+      .select({
+        id: notifications.id,
+        audience: notifications.audience,
+        category: notifications.category,
+        title: notifications.title,
+        body: notifications.body,
+        imageUrl: notifications.imageUrl,
+        targetPath: notifications.targetPath,
+        isPinned: notifications.isPinned,
+        orderId: notifications.orderId,
+        promotionId: notifications.promotionId,
+        bannerId: notifications.bannerId,
+        isRead: notifications.isRead,
+        readAt: notifications.readAt,
+        expiresAt: notifications.expiresAt,
+        createdAt: notifications.createdAt,
+      })
       .from(notifications)
       .where(
         and(
@@ -167,6 +232,8 @@ export class NotificationsService implements OnModuleInit {
       )
       .orderBy(desc(notifications.createdAt))
       .limit(50);
+
+    return rows.map((r) => toPublicNotification(r as typeof notifications.$inferSelect));
   }
 
   async subscribePush(params: {
@@ -209,8 +276,19 @@ export class NotificationsService implements OnModuleInit {
           isActive: true,
           updatedAt: now,
         },
+        ...(params.subscriberType === 'guest'
+          ? { setWhere: eq(pushSubscriptions.subscriberType, 'guest') }
+          : {}),
       })
       .returning();
+
+    if (!row) {
+      return {
+        subscribed: false,
+        id: null,
+        subscriberType: params.subscriberType,
+      };
+    }
 
     return {
       subscribed: true,
@@ -250,7 +328,7 @@ export class NotificationsService implements OnModuleInit {
 
   async listStaffNotifications(role: string, limit = 50) {
     const audience = this.resolveStaffAudience(role);
-    const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 100);
+    const safeLimit = sanitizeNotificationLimit(limit, 50);
 
     const items = await this.db
       .select()
@@ -335,17 +413,37 @@ export class NotificationsService implements OnModuleInit {
       })
       .returning();
 
-    const push =
-      dto.sendPush !== false
-        ? await this.dispatchWebPushToSubscribers('guest', {
-            title: created.title,
-            body: created.body,
-            url: created.targetPath ?? '/notifikasi',
-            image: created.imageUrl,
-            tag: `broadcast-${created.id}`,
-            category: created.category as NotificationCategory,
-          })
-        : { enabled: this.vapidConfigured, attempted: 0, sent: 0, deactivated: 0 };
+    const shouldDispatchPush = dto.sendPush !== false && this.vapidConfigured;
+    if (shouldDispatchPush) {
+      void this.dispatchWebPushToSubscribers('guest', {
+        title: created.title,
+        body: created.body,
+        url: created.targetPath ?? '/notifikasi',
+        image: created.imageUrl,
+        tag: `broadcast-${created.id}`,
+        category: created.category as NotificationCategory,
+      })
+        .then((stats) => {
+          this.logger.log(
+            `Background Web Push broadcast selesai id=${created.id} attempted=${stats.attempted} sent=${stats.sent} deactivated=${stats.deactivated}`,
+          );
+        })
+        .catch((err) => {
+          this.logger.warn(
+            `Background Web Push broadcast gagal untuk ${created.id}: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
+        });
+    }
+
+    const push = {
+      enabled: this.vapidConfigured,
+      queued: shouldDispatchPush,
+      attempted: 0,
+      sent: 0,
+      deactivated: 0,
+    };
 
     return {
       notification: created,
@@ -353,8 +451,43 @@ export class NotificationsService implements OnModuleInit {
     };
   }
 
+  async updateAdminBroadcast(
+    id: string,
+    dto: { isPinned?: boolean; expiresAt?: string | null },
+  ) {
+    const patch: Record<string, unknown> = {};
+    if (dto.isPinned !== undefined) {
+      patch.isPinned = dto.isPinned;
+    }
+    if (dto.expiresAt !== undefined) {
+      patch.expiresAt = dto.expiresAt ? new Date(dto.expiresAt) : null;
+    }
+    const [updated] = await this.db
+      .update(notifications)
+      .set(patch)
+      .where(and(eq(notifications.id, id), eq(notifications.audience, 'guest_broadcast')))
+      .returning();
+
+    if (!updated) {
+      throw new NotFoundException('Broadcast tidak ditemukan');
+    }
+    return updated;
+  }
+
+  async deleteAdminBroadcast(id: string) {
+    const [deleted] = await this.db
+      .delete(notifications)
+      .where(and(eq(notifications.id, id), eq(notifications.audience, 'guest_broadcast')))
+      .returning({ id: notifications.id });
+
+    if (!deleted) {
+      throw new NotFoundException('Broadcast tidak ditemukan');
+    }
+    return { deleted: true, id: deleted.id };
+  }
+
   async listAdminBroadcasts(limit = 30) {
-    const safeLimit = Math.min(Math.max(Number(limit) || 30, 1), 100);
+    const safeLimit = sanitizeNotificationLimit(limit, 30);
     return this.db
       .select()
       .from(notifications)
@@ -387,12 +520,18 @@ export class NotificationsService implements OnModuleInit {
       params.sendPush !== false &&
       (params.audience === 'admin' || params.audience === 'courier')
     ) {
-      await this.dispatchWebPushToSubscribers(params.audience, {
+      void this.dispatchWebPushToSubscribers(params.audience, {
         title: created.title,
         body: created.body,
         url: created.targetPath ?? (params.audience === 'courier' ? '/kurir' : '/admin/orders'),
         tag: `order-${params.orderId}-${params.audience}`,
         category: 'info',
+      }).catch((err) => {
+        this.logger.warn(
+          `Background Web Push transaksi gagal untuk order ${params.orderId}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
       });
     }
 
@@ -426,32 +565,35 @@ export class NotificationsService implements OnModuleInit {
     const expiredIds: string[] = [];
     const sentIds: string[] = [];
 
-    await Promise.all(
-      subs.map(async (sub) => {
-        try {
-          await webpush.sendNotification(
-            {
-              endpoint: sub.endpoint,
-              keys: { p256dh: sub.p256dh, auth: sub.auth },
-            },
-            serialized,
-            { TTL: 3600 },
-          );
-          sentIds.push(sub.id);
-        } catch (err: unknown) {
-          const statusCode = (err as { statusCode?: number })?.statusCode;
-          if (statusCode === 404 || statusCode === 410) {
-            expiredIds.push(sub.id);
-          } else {
-            this.logger.warn(
-              `Gagal mengirim Web Push ke subscriber ${sub.id}: ${
-                err instanceof Error ? err.message : String(err)
-              }`,
+    for (let i = 0; i < subs.length; i += PUSH_BATCH_SIZE) {
+      const batch = subs.slice(i, i + PUSH_BATCH_SIZE);
+      await Promise.all(
+        batch.map(async (sub) => {
+          try {
+            await webpush.sendNotification(
+              {
+                endpoint: sub.endpoint,
+                keys: { p256dh: sub.p256dh, auth: sub.auth },
+              },
+              serialized,
+              { TTL: 3600, timeout: PUSH_TIMEOUT_MS },
             );
+            sentIds.push(sub.id);
+          } catch (err: unknown) {
+            const statusCode = (err as { statusCode?: number })?.statusCode;
+            if (statusCode === 404 || statusCode === 410) {
+              expiredIds.push(sub.id);
+            } else {
+              this.logger.warn(
+                `Gagal mengirim Web Push ke subscriber ${sub.id}: ${
+                  err instanceof Error ? err.message : String(err)
+                }`,
+              );
+            }
           }
-        }
-      }),
-    );
+        }),
+      );
+    }
 
     if (sentIds.length > 0) {
       await this.db

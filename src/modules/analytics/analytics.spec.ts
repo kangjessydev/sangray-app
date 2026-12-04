@@ -61,7 +61,11 @@ describe('Analytics Module — ADR-015 Overview & Laporan Bisnis (Fase 1)', () =
   it('AnalyticsService.getOverview aman pada DB kosong 0 baris (tanpa NaN / division by zero)', async () => {
     let callIdx = 0;
     const mockResults = [
-      [], // currentOrders
+      [{ totalRevenue: '0', totalOrders: 0, completedOrders: 0, activeOrders: 0, cancelledOrders: 0 }], // kpiRows
+      [], // seriesRows
+      [], // paymentRows
+      [], // fulfillmentRows
+      [], // topProductsRows
       [{ total: '0' }], // prevRevenueRow
       [{ count: 0 }], // availableMenuRow
       [{ count: 0 }], // activePromoRow
@@ -71,14 +75,23 @@ describe('Analytics Module — ADR-015 Overview & Laporan Bisnis (Fase 1)', () =
       from() {
         return this;
       },
+      innerJoin() {
+        return this;
+      },
       where() {
-        return Promise.resolve(mockResults[callIdx++] ?? []);
+        return this;
+      },
+      groupBy() {
+        return this;
       },
       orderBy() {
         return this;
       },
       limit() {
-        return Promise.resolve(mockResults[callIdx++] ?? []);
+        return this;
+      },
+      then(onFulfilled?: (value: unknown[]) => unknown, onRejected?: (reason: unknown) => unknown) {
+        return Promise.resolve(mockResults[callIdx++] ?? []).then(onFulfilled, onRejected);
       },
     };
     const mockDb = {

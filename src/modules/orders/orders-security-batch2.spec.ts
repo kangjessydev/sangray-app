@@ -405,13 +405,23 @@ describe('Fase 1B Batch 2 — Security (Courier BOLA/IDOR, Fail-Closed COD, Staf
         BadRequestException,
       );
 
-      const cancelledByManager = await repo.updateOrderStatus(
-        paidOrder.id,
-        { status: 'cancelled', note: 'Disetujui manager' },
-        { role: 'manager' },
+      await assert.rejects(
+        () =>
+          repo.updateOrderStatus(
+            paidOrder.id,
+            { status: 'cancelled' },
+            { role: 'manager' },
+          ),
+        ForbiddenException,
       );
-      assert.ok(cancelledByManager);
-      assert.equal(cancelledByManager.status, 'cancelled');
+
+      const cancelledByOwner = await repo.updateOrderStatus(
+        paidOrder.id,
+        { status: 'cancelled', note: 'Disetujui owner' },
+        { role: 'owner' },
+      );
+      assert.ok(cancelledByOwner);
+      assert.equal(cancelledByOwner.status, 'cancelled');
     } finally {
       await cleanupTestData(db, { orderIds });
       await pool.end();

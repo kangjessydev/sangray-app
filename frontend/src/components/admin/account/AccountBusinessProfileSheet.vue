@@ -39,8 +39,8 @@ function submitBusinessSheet(): void {
     return;
   }
   const trimmedMapsUrl = draftBusiness.value.mapsUrl.trim();
-  if (trimmedMapsUrl && !/^https?:\/\//i.test(trimmedMapsUrl)) {
-    toastStore.error('Link Google Maps harus diawali https:// atau http://');
+  if (trimmedMapsUrl && !/^https:\/\//i.test(trimmedMapsUrl)) {
+    toastStore.error('Link Google Maps harus diawali https://');
     return;
   }
   if (draftBusiness.value.cashierWhatsapp.trim().length < 6) {

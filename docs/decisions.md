@@ -137,6 +137,14 @@ Dokumen ini mencatat keputusan arsitektur, pilihan stack, dan trade-off yang dis
   5. **Aturan Baku Pengujian Red-First TDD (`role-tester` Mode A):** Mulai paket P1 Fase 1A dan seluruh fitur/perbaikan berikutnya, `role-tester` wajib menulis tes & membuktikan gagal (RED) terlebih dahulu sebelum peran pembangun menulis kode implementasi hingga GREEN.
 - **Alternatif yang ditolak:** Menghapus langsung tabel `delivery_zones`/`delivery_pricing_rules`, mengembalikan kuota promo hanya pada `payment_expired`, regenerasi snapshot `drizzle-kit` otomatis, serta membiarkan `ON DELETE SET NULL` tanpa pembatasan.
 
+## ADR-017: Kebijakan Full Cashless (QRIS & Transfer), Gate Kurir Tunggal, & Upload Bukti QRIS Opsional (2026-12-03) - disepakati user
+- **Konteks & Riset:** Berdasarkan evaluasi operasional kafe (kurir tunggal/owner) dan riset pembanding aplikasi F&B single-brand (**Fore Coffee**, **Kopi Kenangan**, **Tomoro Coffee**, diverifikasi `2026-12-03`) serta pedoman UX konfirmasi pembayaran (**Baymard Institute** & **Nielsen Norman Group Heuristic #1**), disepakati penyederhanaan metode pembayaran dan penutupan celah sinkronisasi kurir.
+- **Keputusan (disetujui user 2026-12-03):**
+  1. **Full Cashless di Web App (Supersede sebagian ADR-007 & ADR-013 terkait COD/Tunai):** Pembayaran web hanya menyediakan **QRIS** (`gopay_qris`) dan **Transfer Bank** (`bank_transfer`) untuk seluruh metode pengiriman (`kurir_kafe`, `gosend`, `pickup`). Metode `cash` dan `cash_pickup` dinonaktifkan (`is_active = false`, *zero data loss* — tidak dihapus agar histori pesanan lama tetap utuh dan masih dapat diaktifkan kembali dari Admin bila suatu saat diperlukan). Tidak ada fitur *split payment*.
+  2. **Gate 3 Lapis Kurir Tunggal (Menunda Relasi Multi-Kurir):** Karena operasional kurir masih dijalankan oleh owner sendiri, penambahan relasi `couriers.shipping_method_id` ditunda agar tidak *over-engineering*. Status `isCourierOnline` + alasan `courierOfflineReason` disimpan pada konfigurasi `store_operations` (`app_settings` JSONB, tanpa migrasi DDL) dan dihubungkan ke `pricing.service.ts` dengan gate 3 lapis (`shipping_methods.is_active` → `operating_hours` → `isCourierOnline`). Saat kurir offline, metode `internal_courier` diblokir untuk seluruh pesanan (ASAP & terjadwal) dengan menampilkan alasannya di checkout sampai diaktifkan kembali oleh Kurir atau Owner.
+  3. **UX Bukti Pembayaran QRIS Opsional:** `gopay_qris` menggunakan `requires_proof = false` (tombol utama *"Saya Sudah Bayar"* tetap aktif tanpa wajib unggah bukti), tetapi area unggah bukti tetap ditampilkan secara eksplisit berlabel **`(Opsional)`** disertai microcopy penenang & estimasi verifikasi kasir, serta tetap dapat disusulkan dari halaman pelacakan selama status masih menunggu verifikasi.
+- **Alternatif yang ditolak:** Mempertahankan COD/Tunai maks Rp 50.000, membangun *split payment* COD + QRIS, dan melakukan migrasi skema multi-kurir sebelum armada > 1 kurir dibutuhkan.
+
 
 
 

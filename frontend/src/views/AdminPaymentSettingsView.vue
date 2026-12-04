@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router';
 import { CreditCard, GripVertical, Loader2, Pencil, Plus, Trash2 } from 'lucide-vue-next';
 import { VueDraggable } from 'vue-draggable-plus';
 import StaffPageHeader from '@/components/StaffPageHeader.vue';
+import BottomSheet from '@/components/BottomSheet.vue';
 import PaymentMethodFormSheet from '@/components/admin/account/PaymentMethodFormSheet.vue';
 import PaymentMethodLogo from '@/components/payment/PaymentMethodLogo.vue';
 import { formatRupiah } from '@/api/client';
@@ -24,6 +25,7 @@ const toastStore = useToastStore();
 const items = ref<PaymentMethodItem[]>([]);
 const shippingMethods = ref<ShippingMethodItem[]>([]);
 const isLoading = ref(false);
+const loadError = ref<string | null>(null);
 const busyId = ref<string | null>(null);
 const isFormOpen = ref(false);
 const editingItem = ref<PaymentMethodItem | null>(null);
@@ -144,6 +146,7 @@ async function handleKeyboardReorder(fromIdx: number, delta: -1 | 1) {
 
 async function loadData() {
   isLoading.value = true;
+  loadError.value = null;
   try {
     const [pmList, smList] = await Promise.all([
       fetchAdminPaymentMethods(),
@@ -152,7 +155,9 @@ async function loadData() {
     items.value = pmList;
     shippingMethods.value = smList;
   } catch (err) {
-    toastStore.error(err instanceof Error ? err.message : 'Gagal memuat metode pembayaran.');
+    const msg = err instanceof Error ? err.message : 'Gagal memuat metode pembayaran.';
+    loadError.value = msg;
+    toastStore.error(msg);
   } finally {
     isLoading.value = false;
   }
@@ -168,12 +173,13 @@ function openCreate() {
 }
 
 function openEdit(item: PaymentMethodItem) {
+  if (busyId.value || isSavingReorder.value) return;
   editingItem.value = item;
   isFormOpen.value = true;
 }
 
 async function handleToggleActive(item: PaymentMethodItem) {
-  if (busyId.value) return;
+  if (busyId.value || isSavingReorder.value) return;
   busyId.value = item.id;
   try {
     const updated = await updateAdminPaymentMethod(item.id, { isActive: !item.isActive });
@@ -186,12 +192,28 @@ async function handleToggleActive(item: PaymentMethodItem) {
   }
 }
 
-async function handleDelete(item: PaymentMethodItem) {
-  if (busyId.value) return;
-  if (!window.confirm(`Hapus metode pembayaran '${item.name}'?`)) return;
+const deleteTarget = ref<PaymentMethodItem | null>(null);
+const isDeleteSheetOpen = computed({
+  get: () => deleteTarget.value !== null,
+  set: (value: boolean) => {
+    if (!value && !busyId.value) {
+      deleteTarget.value = null;
+    }
+  },
+});
+
+function requestDelete(item: PaymentMethodItem) {
+  if (busyId.value || isSavingReorder.value) return;
+  deleteTarget.value = item;
+}
+
+async function confirmDelete() {
+  const item = deleteTarget.value;
+  if (!item || busyId.value) return;
   busyId.value = item.id;
   try {
     const res = await deleteAdminPaymentMethod(item.id);
+    deleteTarget.value = null;
     if (res.archived) {
       toastStore.success(`'${item.name}' diarsipkan karena sudah pernah dipakai di pesanan.`);
     } else {
@@ -221,7 +243,7 @@ function paymentTypeLabel(arch: PaymentMethodItem['archetype']): string {
   <div class="min-h-screen bg-[#F3F7F4] text-gray-900 pb-16">
     <StaffPageHeader
       title="Metode Pembayaran"
-      subtitle="Kelola QRIS, rekening transfer, dan bayar tunai"
+      subtitle="Kelola QRIS dan rekening transfer / e-wallet"
       show-back
       back-label="Kembali ke Akun & Pengaturan"
       @back="router.push('/admin/account')"
@@ -248,6 +270,20 @@ function paymentTypeLabel(arch: PaymentMethodItem['archetype']): string {
       </div>
 
       <div
+        v-else-if="loadError && items.length === 0"
+        class="rounded-3xl bg-rose-50 border border-rose-200 p-6 text-center space-y-3"
+      >
+        <p class="text-xs font-bold text-rose-800 leading-relaxed">{{ loadError }}</p>
+        <button
+          type="button"
+          class="h-10 px-5 rounded-full bg-rose-600 text-white text-xs font-bold inline-flex items-center justify-center hover:bg-rose-700 cursor-pointer"
+          @click="loadData"
+        >
+          Muat Ulang
+        </button>
+      </div>
+
+      <div
         v-else-if="items.length === 0"
         class="rounded-3xl bg-white border border-gray-100 p-8 text-center space-y-3"
       >
@@ -257,7 +293,7 @@ function paymentTypeLabel(arch: PaymentMethodItem['archetype']): string {
         <div>
           <p class="text-sm font-extrabold text-gray-900">Belum Ada Metode Pembayaran</p>
           <p class="text-xs text-gray-500 mt-1">
-            Tambahkan QRIS, Transfer Bank, atau Bayar Tunai agar pelanggan bisa menyelesaikan pesanan.
+            Tambahkan QRIS atau Transfer Bank / E-Wallet agar pelanggan bisa menyelesaikan pesanan.
           </p>
         </div>
         <button
@@ -329,7 +365,7 @@ function paymentTypeLabel(arch: PaymentMethodItem['archetype']): string {
                 type="button"
                 role="switch"
                 :aria-checked="item.isActive"
-                :disabled="busyId === item.id"
+                :disabled="Boolean(busyId) || isSavingReorder"
                 :aria-label="`Toggle aktif ${item.name}`"
                 class="relative inline-flex h-6 w-11 p-0.5 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50"
                 :class="item.isActive ? 'bg-[#0F3822]' : 'bg-gray-300'"
@@ -359,7 +395,8 @@ function paymentTypeLabel(arch: PaymentMethodItem['archetype']): string {
               <div class="flex items-center gap-2 ml-auto">
                 <button
                   type="button"
-                  class="h-8 px-3 rounded-full bg-[#F7FAF8] hover:bg-[#E5ECE7] text-[#0F3822] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  :disabled="Boolean(busyId) || isSavingReorder"
+                  class="h-8 px-3 rounded-full bg-[#F7FAF8] hover:bg-[#E5ECE7] text-[#0F3822] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
                   @click="openEdit(item)"
                 >
                   <Pencil class="h-3.5 w-3.5" />
@@ -367,9 +404,9 @@ function paymentTypeLabel(arch: PaymentMethodItem['archetype']): string {
                 </button>
                 <button
                   type="button"
-                  :disabled="busyId === item.id"
+                  :disabled="Boolean(busyId) || isSavingReorder"
                   class="h-8 px-3 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
-                  @click="handleDelete(item)"
+                  @click="requestDelete(item)"
                 >
                   <Trash2 class="h-3.5 w-3.5" />
                   <span>Hapus</span>
@@ -388,5 +425,40 @@ function paymentTypeLabel(arch: PaymentMethodItem['archetype']): string {
       :shipping-methods="shippingMethods"
       @saved="loadData"
     />
+
+    <!-- BottomSheet Konfirmasi Hapus Metode Pembayaran -->
+    <BottomSheet
+      v-model:open="isDeleteSheetOpen"
+      title="Hapus Metode Pembayaran?"
+      :description="
+        deleteTarget
+          ? `Metode &quot;${deleteTarget.name}&quot; akan dihapus (atau diarsipkan jika sudah pernah dipakai di pesanan).`
+          : ''
+      "
+      show-close-button
+      close-label="Tutup konfirmasi hapus"
+    >
+      <template #footer="{ close }">
+        <div class="grid grid-cols-2 gap-2.5 pt-3 border-t border-gray-100">
+          <button
+            type="button"
+            :disabled="Boolean(busyId)"
+            @click="close"
+            class="h-11 rounded-2xl border border-gray-200 bg-white text-xs font-bold text-gray-700 hover:bg-gray-50 disabled:opacity-50 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
+          >
+            Batal
+          </button>
+          <button
+            type="button"
+            :disabled="Boolean(busyId)"
+            @click="confirmDelete"
+            class="h-11 rounded-2xl bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 disabled:opacity-60 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-[background-color,opacity] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-rose-600"
+          >
+            <Loader2 v-if="busyId" class="h-4 w-4 animate-spin" aria-hidden="true" />
+            <span>{{ busyId ? 'Menghapus...' : 'Ya, Hapus' }}</span>
+          </button>
+        </div>
+      </template>
+    </BottomSheet>
   </div>
 </template>

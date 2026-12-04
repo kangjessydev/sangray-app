@@ -55,7 +55,8 @@ export function mapStaffUiRole(role?: string, uiRole?: string): StaffUiRole {
   if (uiRole === 'COURIER' || uiRole === 'ADMIN') {
     return uiRole;
   }
-  return (role || '').trim().toLowerCase() === 'courier' ? 'COURIER' : 'ADMIN';
+  const normalized = (role || '').trim().toLowerCase();
+  return normalized === 'owner' ? 'ADMIN' : 'COURIER';
 }
 
 function normalizeAdminUser(raw: BackendStaffProfile): AdminUser {
@@ -86,7 +87,6 @@ export const useAuthStore = defineStore('auth', () => {
 
   // Alias kompatibilitas untuk view lain hingga migrasi API penuh selesai
   const user = adminUser;
-  const token = computed(() => '');
 
   function clearSession(markHydrated = true): void {
     adminUser.value = null;
@@ -173,37 +173,15 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  function setUser(newUser: Partial<AdminUser> | null): void {
-    if (!newUser) {
-      adminUser.value = null;
-      return;
-    }
-    const base = adminUser.value;
-    const role = newUser.role ?? base?.role ?? 'staff';
-    const fullName = (newUser.fullName ?? newUser.name ?? base?.fullName ?? '').trim();
-    adminUser.value = {
-      id: newUser.id ?? base?.id ?? '',
-      email: newUser.email ?? base?.email ?? '',
-      name: (newUser.name ?? fullName) || base?.name || '',
-      fullName: fullName || base?.fullName || '',
-      role,
-      uiRole: mapStaffUiRole(role, newUser.uiRole ?? base?.uiRole),
-      isActive: newUser.isActive ?? base?.isActive ?? true,
-    };
-  }
-
   return {
     adminUser,
     user,
-    token,
     isHydrated,
     loading,
     isAuthenticated,
     clearSession,
     hydrateSession,
-    checkAuth: hydrateSession,
     login,
     logout,
-    setUser,
   };
 });

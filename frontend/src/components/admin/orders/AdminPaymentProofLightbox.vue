@@ -33,7 +33,7 @@ onUnmounted(() => {
     role="dialog"
     aria-modal="true"
     aria-label="Preview bukti pembayaran"
-    class="fixed inset-0 z-[70] bg-black/85 backdrop-blur-xs flex flex-col items-center justify-center p-4"
+    class="fixed inset-0 z-[70] pointer-events-auto bg-black/85 backdrop-blur-xs flex flex-col items-center justify-center p-4"
     @click.self="emit('update:open', false)"
   >
     <div class="w-full max-w-md flex items-center justify-between text-white mb-3">
@@ -44,9 +44,9 @@ onUnmounted(() => {
         type="button"
         @click="emit('update:open', false)"
         aria-label="Tutup preview bukti pembayaran"
-        class="h-9 w-9 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+        class="h-11 w-11 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
       >
-        <X class="h-4 w-4" />
+        <X class="h-5 w-5" />
       </button>
     </div>
     <div class="w-full max-w-md max-h-[80vh] rounded-2xl bg-white p-2 shadow-2xl overflow-auto">

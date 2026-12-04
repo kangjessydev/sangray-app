@@ -5,6 +5,7 @@ import {
   getAdminPaymentMethodText,
   getPaymentStatusBadgeClass,
   getPaymentStatusLabel,
+  isPayOnFulfillmentOrder,
 } from '@/utils/adminOrderHelpers';
 
 defineProps<{
@@ -63,7 +64,7 @@ const emit = defineEmits<{
 
     <!-- Rincian Pecahan & Kembalian COD -->
     <div
-      v-if="order.paymentMethodCodeSnapshot === 'cash'"
+      v-if="isPayOnFulfillmentOrder(order)"
       class="rounded-2xl bg-[#F7FAF8] border border-gray-200/70 p-3 space-y-1.5"
     >
       <template v-if="parsedNoteAndCod.codPaidAmount">
@@ -100,7 +101,7 @@ const emit = defineEmits<{
 
     <!-- Ringkasan & Preview Bukti Transfer Non-COD -->
     <div
-      v-if="paymentProofUrl || order.status === 'awaiting_payment' || (order.paymentStatus !== 'paid' && order.paymentMethodCodeSnapshot !== 'cash')"
+      v-if="paymentProofUrl || order.status === 'awaiting_payment' || (order.paymentStatus !== 'paid' && !isPayOnFulfillmentOrder(order))"
       class="rounded-2xl border border-dashed border-gray-300 bg-gray-50/70 p-3 space-y-2"
     >
       <div class="flex items-center justify-between gap-2">

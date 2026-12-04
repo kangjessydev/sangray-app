@@ -20,8 +20,19 @@ export interface StoreDaySchedule {
   day: number; // 0 = Minggu .. 6 = Sabtu (sesuai Date.getDay())
   label: string;
   isOpen: boolean;
+  closesNextDay?: boolean;
   openTime: string;
   closeTime: string;
+}
+
+export function isValidScheduleTimeOrder(
+  openTime: string,
+  closeTime: string,
+  closesNextDay = false,
+): boolean {
+  const open = openTime.slice(0, 5);
+  const close = closeTime.slice(0, 5);
+  return closesNextDay ? close < open : open < close;
 }
 
 export interface ScheduledTimeSlot {
@@ -42,6 +53,7 @@ export interface StoreOperationsSettings {
 
 export interface DeliveryOperationsSettings {
   isCafeCourierOnline: boolean;
+  cafeCourierOfflineReason?: string;
   courierMaxDistanceKm: number;
   courierActiveSlots: string[];
   cafeCourierStartTime: string;
@@ -117,6 +129,8 @@ export interface NotificationSettings {
   adminSoundEnabled: boolean;
   courierSoundEnabled: boolean;
   pushEnabled: boolean;
+  persistentRingEnabled?: boolean;
+  keepScreenAwake?: boolean;
 }
 
 export const DEFAULT_WEEKLY_SCHEDULE: StoreDaySchedule[] = [
@@ -134,11 +148,13 @@ export const DEFAULT_COURIER_ACTIVE_SLOTS = ['instant', '13:00 - 15:00', '15:00 
 export const DEFAULT_STORE_OPERATIONS: StoreOperationsSettings = {
   isOpen: true,
   closedNote: '',
+  allowScheduledOrders: false,
   weeklySchedule: DEFAULT_WEEKLY_SCHEDULE.map((item) => ({ ...item })),
 };
 
 export const DEFAULT_DELIVERY_OPERATIONS: DeliveryOperationsSettings = {
   isCafeCourierOnline: true,
+  cafeCourierOfflineReason: '',
   courierMaxDistanceKm: 1,
   courierActiveSlots: [...DEFAULT_COURIER_ACTIVE_SLOTS],
   cafeCourierStartTime: '09:00',
@@ -178,15 +194,17 @@ export const DEFAULT_PAYMENT_SETTINGS: PaymentChannelSettings = {
   qrisImageUrl: null,
   bankTransferEnabled: true,
   bankName: 'Bank BCA',
-  bankAccountNumber: '7750-1234-56',
-  bankAccountHolder: 'Sangray Cafe Indonesia',
-  codEnabled: true,
+  bankAccountNumber: '',
+  bankAccountHolder: '',
+  codEnabled: false,
 };
 
 export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
   adminSoundEnabled: true,
   courierSoundEnabled: true,
   pushEnabled: false,
+  persistentRingEnabled: true,
+  keepScreenAwake: false,
 };
 
 export interface SafeStorageWriteResult {
@@ -546,6 +564,7 @@ function normalizeWeeklySchedule(rawList: unknown): StoreDaySchedule[] {
       day: dayNum,
       label: typeof obj.label === 'string' && obj.label.trim() ? obj.label : fallback.label,
       isOpen: typeof obj.isOpen === 'boolean' ? obj.isOpen : fallback.isOpen,
+      closesNextDay: Boolean(obj.closesNextDay),
       openTime: typeof obj.openTime === 'string' && obj.openTime.trim() ? obj.openTime : fallback.openTime,
       closeTime: typeof obj.closeTime === 'string' && obj.closeTime.trim() ? obj.closeTime : fallback.closeTime,
     };
@@ -601,7 +620,7 @@ export function loadStoreOperations(): StoreOperationsSettings {
     isOpen: rawOpen !== null ? rawOpen !== 'false' : DEFAULT_STORE_OPERATIONS.isOpen,
     closedNote: rawClosedNote ?? DEFAULT_STORE_OPERATIONS.closedNote,
     weeklySchedule: normalizeWeeklySchedule(parsedSchedule),
-    allowScheduledOrders: storedScheduling?.allowScheduledOrders !== false,
+    allowScheduledOrders: storedScheduling?.allowScheduledOrders === true,
     scheduledMaxDaysAhead: normalizedMaxDays,
     slotIntervalMinutes: storedScheduling?.slotIntervalMinutes === 30 ? 30 : 60,
     scheduledDayOffsets: normalizedOffsets,
@@ -719,6 +738,10 @@ export function loadDeliveryOperations(): DeliveryOperationsSettings {
 
   return {
     isCafeCourierOnline,
+    cafeCourierOfflineReason:
+      typeof storedV2?.cafeCourierOfflineReason === 'string'
+        ? storedV2.cafeCourierOfflineReason.trim()
+        : (DEFAULT_DELIVERY_OPERATIONS.cafeCourierOfflineReason ?? ''),
     courierMaxDistanceKm,
     courierActiveSlots,
     cafeCourierStartTime: normalizeTimeString(
@@ -771,6 +794,10 @@ export function trySaveDeliveryOperations(
 
   const normalized: DeliveryOperationsSettings = {
     isCafeCourierOnline: Boolean(settings.isCafeCourierOnline),
+    cafeCourierOfflineReason:
+      typeof settings.cafeCourierOfflineReason === 'string'
+        ? settings.cafeCourierOfflineReason.trim()
+        : '',
     courierMaxDistanceKm: clampDistanceKm(settings.courierMaxDistanceKm),
     courierActiveSlots: normalizedSlots,
     cafeCourierStartTime: normalizeTimeString(
@@ -958,6 +985,12 @@ export function loadNotificationSettings(): NotificationSettings {
     pushEnabled: typeof stored?.pushEnabled === 'boolean'
       ? stored.pushEnabled
       : DEFAULT_NOTIFICATION_SETTINGS.pushEnabled,
+    persistentRingEnabled: typeof stored?.persistentRingEnabled === 'boolean'
+      ? stored.persistentRingEnabled
+      : DEFAULT_NOTIFICATION_SETTINGS.persistentRingEnabled,
+    keepScreenAwake: typeof stored?.keepScreenAwake === 'boolean'
+      ? stored.keepScreenAwake
+      : DEFAULT_NOTIFICATION_SETTINGS.keepScreenAwake,
   };
 }
 
@@ -966,10 +999,15 @@ export function saveNotificationSettings(settings: NotificationSettings): Notifi
     adminSoundEnabled: Boolean(settings.adminSoundEnabled),
     courierSoundEnabled: Boolean(settings.courierSoundEnabled),
     pushEnabled: Boolean(settings.pushEnabled),
+    persistentRingEnabled: settings.persistentRingEnabled !== false,
+    keepScreenAwake: Boolean(settings.keepScreenAwake),
   };
 
   writeRawItem(COURIER_SOUND_ENABLED_STORAGE_KEY, String(normalized.courierSoundEnabled));
   writeRawItem(V2_NOTIFICATION_SETTINGS_STORAGE_KEY, JSON.stringify(normalized));
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('sangray:notification-settings-updated'));
+  }
   return normalized;
 }
 
@@ -1082,6 +1120,22 @@ export async function fetchOperationalSettingsFromApi(): Promise<FetchOperationa
   };
 }
 
+export async function fetchAdminOperationalSettingsFromApi(): Promise<FetchOperationalSettingsResult> {
+  try {
+    const res = await request<Partial<OperationalSettingsBundle>>('/admin/operations/settings');
+    if (res && typeof res === 'object') {
+      const merged = persistOperationalBundleToLocal(res);
+      return { synced: true, data: merged };
+    }
+  } catch {
+    // Jangan fallback ke endpoint publik agar kegagalan sesi admin (401/403) langsung terdeteksi
+  }
+  return {
+    synced: false,
+    data: getLocalOperationalSettingsBundle(),
+  };
+}
+
 function normalizeStoreOperationsInput(
   settings: StoreOperationsSettings,
 ): StoreOperationsSettings {
@@ -1132,6 +1186,10 @@ function normalizeDeliveryOperationsInput(
 
   return {
     isCafeCourierOnline: Boolean(settings.isCafeCourierOnline),
+    cafeCourierOfflineReason:
+      typeof settings.cafeCourierOfflineReason === 'string'
+        ? settings.cafeCourierOfflineReason.trim()
+        : '',
     courierMaxDistanceKm: clampDistanceKm(settings.courierMaxDistanceKm),
     courierActiveSlots: normalizedSlots,
     cafeCourierStartTime: normalizeTimeString(
@@ -1233,6 +1291,89 @@ export async function syncOperationalSettingsToApi(
       synced: false,
       data: getLocalOperationalSettingsBundle(),
       error: err instanceof Error ? err.message : 'Gagal menyinkronkan pengaturan ke server',
+    };
+  }
+}
+
+export async function syncStoreEmergencyCloseToApi(
+  isClosed: boolean,
+  reason?: string,
+): Promise<{
+  ok: boolean;
+  synced: boolean;
+  data?: OperationalSettingsBundle;
+  error?: string;
+}> {
+  try {
+    const payload: { isClosed: boolean; reason?: string } = { isClosed };
+    if (reason !== undefined) {
+      payload.reason = reason.trim();
+    }
+    await request('/admin/operations/toggle-emergency', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    const currentStore = getLocalOperationalSettingsBundle().storeOperations;
+    const updatedStoreOps: StoreOperationsSettings = {
+      ...currentStore,
+      isOpen: !isClosed,
+      closedNote: isClosed ? (reason !== undefined ? reason.trim() : currentStore.closedNote) : '',
+    };
+    const merged = persistOperationalBundleToLocal({ storeOperations: updatedStoreOps });
+    return { ok: true, synced: true, data: merged };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      synced: false,
+      data: getLocalOperationalSettingsBundle(),
+      error: err instanceof Error ? err.message : 'Gagal menyinkronkan status toko ke server',
+    };
+  }
+}
+
+export async function syncCourierOnlineStatusToApi(
+  isCafeCourierOnline: boolean,
+  offlineReason?: string,
+): Promise<{
+  ok: boolean;
+  synced: boolean;
+  data?: OperationalSettingsBundle;
+  error?: string;
+}> {
+  try {
+    const payload: { isCafeCourierOnline: boolean; offlineReason?: string } = {
+      isCafeCourierOnline,
+    };
+    if (offlineReason !== undefined) {
+      payload.offlineReason = offlineReason.trim();
+    }
+    const res = await request<Partial<OperationalSettingsBundle>>('/admin/operations/courier-status', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+    const currentDelivery = getLocalOperationalSettingsBundle().deliveryOperations;
+    const toPersist =
+      res && typeof res === 'object'
+        ? res
+        : {
+            deliveryOperations: {
+              ...currentDelivery,
+              isCafeCourierOnline,
+              cafeCourierOfflineReason: isCafeCourierOnline
+                ? ''
+                : offlineReason !== undefined
+                  ? offlineReason.trim()
+                  : (currentDelivery.cafeCourierOfflineReason ?? ''),
+            },
+          };
+    const merged = persistOperationalBundleToLocal(toPersist);
+    return { ok: true, synced: true, data: merged };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      synced: false,
+      data: getLocalOperationalSettingsBundle(),
+      error: err instanceof Error ? err.message : 'Gagal menyinkronkan status kurir ke server',
     };
   }
 }

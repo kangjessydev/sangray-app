@@ -12,6 +12,11 @@ export interface CartMutationResult {
   reason?: 'max_quantity' | 'max_items';
 }
 
+export type CartSegregationReason =
+  | 'mixing_po_with_regular'
+  | 'mixing_regular_with_po'
+  | 'mixing_different_po_batches';
+
 function sanitizeQuantity(qty: unknown, fallback = 1): number {
   const num = Number(qty);
   if (!Number.isFinite(num)) return Math.min(MAX_ITEM_QUANTITY, Math.max(1, fallback));
@@ -141,7 +146,7 @@ export const useCartStore = defineStore('cart', () => {
 
   function canAddItem(newItem: CartItem): {
     allowed: boolean;
-    reason?: 'mixing_po_with_regular' | 'mixing_regular_with_po';
+    reason?: CartSegregationReason;
   } {
     if (items.value.length === 0) return { allowed: true };
     const hasPreorder = items.value.some((i) => i.isPreorder);
@@ -150,6 +155,13 @@ export const useCartStore = defineStore('cart', () => {
     }
     if (!hasPreorder && newItem.isPreorder) {
       return { allowed: false, reason: 'mixing_po_with_regular' };
+    }
+    if (hasPreorder && newItem.isPreorder) {
+      const existingBatchId = items.value[0]?.poBatchId ?? null;
+      const incomingBatchId = newItem.poBatchId ?? null;
+      if (existingBatchId !== incomingBatchId) {
+        return { allowed: false, reason: 'mixing_different_po_batches' };
+      }
     }
     return { allowed: true };
   }

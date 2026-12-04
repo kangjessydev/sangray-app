@@ -7,6 +7,7 @@ import {
   ForbiddenException,
   Get,
   HttpCode,
+  HttpException,
   HttpStatus,
   Inject,
   Injectable,
@@ -23,9 +24,9 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
 import { Throttle } from '@nestjs/throttler';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { CookieOptions, Response } from 'express';
-import { createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, scrypt, scryptSync, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { ZodValidationPipe } from '../../common/http.common';
 import { DRIZZLE_DB, DrizzleDb } from '../../database/database.module';
@@ -38,9 +39,14 @@ export const SANGRAY_STAFF_COOKIE = 'sangray_staff_session';
 export const STAFF_SESSION_TTL_SECONDS = 7 * 24 * 3600;
 export const ROLES_METADATA_KEY = 'sangray_roles';
 export const DEFAULT_DEV_AUTH_SECRET = 'sangray-default-secure-auth-secret-key-2026';
+export const MAX_FAILED_LOGIN_ATTEMPTS = 5;
+export const LOCKOUT_DURATION_MS = 15 * 60 * 1000;
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DUMMY_SALT = '00112233445566778899aabbccddeeff';
+const DUMMY_PASSWORD_HASH = `${DUMMY_SALT}:${scryptSync('sangray-dummy-timing-guard-v1', DUMMY_SALT, 64).toString('hex')}`;
 
 export function mapStaffUiRole(role: string): StaffUiRole {
-  return role === 'courier' ? 'COURIER' : 'ADMIN';
+  return role === 'owner' ? 'ADMIN' : 'COURIER';
 }
 
 export function buildStaffCookieOptions(isProd: boolean, maxAgeMs?: number): CookieOptions {
@@ -100,7 +106,7 @@ export function extractStaffSessionCookie(request: AuthenticatedRequest): string
     const key = part.slice(0, eqIdx).trim();
     if (key !== SANGRAY_STAFF_COOKIE) continue;
     const rawVal = part.slice(eqIdx + 1).trim();
-    if (!rawVal) return undefined;
+    if (!rawVal) continue;
     try {
       return decodeURIComponent(rawVal);
     } catch {
@@ -124,6 +130,7 @@ export interface AdminProfile {
 }
 
 export interface AuthenticatedRequest {
+  url?: string;
   headers: Record<string, string | undefined>;
   cookies?: Record<string, string | undefined>;
   user?: AdminProfile;
@@ -142,15 +149,16 @@ export class AuthService implements OnModuleInit {
     @Inject(DRIZZLE_DB) private readonly db: DrizzleDb,
     private readonly config: ConfigService,
   ) {
-    const nodeEnv = this.config.get<string>('NODE_ENV', process.env.NODE_ENV ?? 'development');
-    this.prodEnv = nodeEnv === 'production';
+    const rawNodeEnv = this.config.get<string>('NODE_ENV', process.env.NODE_ENV ?? '');
+    const nodeEnv = (rawNodeEnv ?? '').trim().toLowerCase();
+    this.prodEnv = nodeEnv !== 'development' && nodeEnv !== 'test';
 
     const configuredSecret = this.config.get<string>('AUTH_SECRET')?.trim();
     const isTooShortForProd = this.prodEnv && (!configuredSecret || configuredSecret.length < 32);
     if (!configuredSecret || configuredSecret === DEFAULT_DEV_AUTH_SECRET || isTooShortForProd) {
       if (this.prodEnv) {
         throw new Error(
-          'AUTH_SECRET wajib diatur dengan nilai rahasia yang kuat (minimal 32 karakter) saat NODE_ENV=production',
+          'AUTH_SECRET wajib diatur dengan nilai rahasia yang kuat (minimal 32 karakter) pada mode non-development/test',
         );
       }
       this.logger.warn(
@@ -181,13 +189,16 @@ export class AuthService implements OnModuleInit {
       const defaultPassword = 'AdminSangray2026!';
       const passwordHash = await hashPassword(defaultPassword);
 
-      await this.db.insert(adminUsers).values({
-        email: defaultEmail,
-        passwordHash,
-        fullName: 'Owner Sangray',
-        role: 'owner',
-        isActive: true,
-      });
+      await this.db
+        .insert(adminUsers)
+        .values({
+          email: defaultEmail,
+          passwordHash,
+          fullName: 'Owner Sangray',
+          role: 'owner',
+          isActive: true,
+        })
+        .onConflictDoNothing();
 
       this.logger.warn(
         `Akun bootstrap owner development dibuat (${defaultEmail}). Jangan gunakan kredensial default di produksi.`,
@@ -228,7 +239,11 @@ export class AuthService implements OnModuleInit {
       const payload = JSON.parse(
         Buffer.from(b64Payload, 'base64url').toString('utf8'),
       ) as AdminTokenPayload;
-      if (typeof payload.exp !== 'number' || payload.exp < Math.floor(Date.now() / 1000)) {
+      if (typeof payload.sub !== 'string' || !UUID_REGEX.test(payload.sub)) {
+        return null;
+      }
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || payload.exp <= nowSec) {
         return null;
       }
       if (typeof payload.tv !== 'number' || !Number.isInteger(payload.tv) || payload.tv < 0) {
@@ -241,24 +256,63 @@ export class AuthService implements OnModuleInit {
   }
 
   async login(dto: LoginDto) {
+    const normalizedEmail = dto.email.trim().toLowerCase();
     const [user] = await this.db
       .select()
       .from(adminUsers)
-      .where(sql`lower(${adminUsers.email}) = lower(${dto.email})`);
+      .where(sql`lower(${adminUsers.email}) = lower(${normalizedEmail})`);
 
     if (!user || !user.isActive) {
+      await verifyPassword(dto.password, DUMMY_PASSWORD_HASH);
+      this.logger.warn(`[AUDIT] auth_login_failed reason=invalid_credentials email=${normalizedEmail}`);
       throw new UnauthorizedException('Email atau password salah');
+    }
+
+    const now = new Date();
+    if (user.lockedUntil instanceof Date && user.lockedUntil.getTime() > now.getTime()) {
+      this.logger.warn(
+        `[AUDIT] auth_login_blocked reason=account_locked userId=${user.id} email=${user.email}`,
+      );
+      throw new HttpException(
+        'Terlalu banyak percobaan login gagal. Akun dikunci sementara selama 15 menit.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
     }
 
     const isMatch = await verifyPassword(dto.password, user.passwordHash);
     if (!isMatch) {
+      const nextLockUntil = new Date(now.getTime() + LOCKOUT_DURATION_MS);
+      await this.db
+        .update(adminUsers)
+        .set({
+          failedLoginAttempts: sql`${adminUsers.failedLoginAttempts} + 1`,
+          lockedUntil: sql`CASE WHEN ${adminUsers.failedLoginAttempts} + 1 >= ${MAX_FAILED_LOGIN_ATTEMPTS} THEN ${nextLockUntil.toISOString()}::timestamptz ELSE ${adminUsers.lockedUntil} END`,
+          updatedAt: now,
+        })
+        .where(eq(adminUsers.id, user.id));
+      this.logger.warn(
+        `[AUDIT] auth_login_failed reason=wrong_password userId=${user.id} email=${user.email}`,
+      );
       throw new UnauthorizedException('Email atau password salah');
     }
 
-    await this.db
-      .update(adminUsers)
-      .set({ lastLoginAt: new Date(), updatedAt: new Date() })
-      .where(eq(adminUsers.id, user.id));
+    try {
+      await this.db
+        .update(adminUsers)
+        .set({
+          failedLoginAttempts: 0,
+          lockedUntil: null,
+          lastLoginAt: now,
+          updatedAt: now,
+        })
+        .where(eq(adminUsers.id, user.id));
+    } catch (err) {
+      this.logger.warn(
+        `Gagal memperbarui metadata login userId=${user.id}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
+    this.logger.log(`[AUDIT] auth_login_success userId=${user.id} email=${user.email} role=${user.role}`);
 
     const token = this.createToken(user, STAFF_SESSION_TTL_SECONDS);
     return {
@@ -272,31 +326,6 @@ export class AuthService implements OnModuleInit {
         role: user.role,
         uiRole: mapStaffUiRole(user.role),
       },
-    };
-  }
-
-  async getAdminProfile(id: string): Promise<AdminProfile> {
-    const [user] = await this.db
-      .select({
-        id: adminUsers.id,
-        email: adminUsers.email,
-        fullName: adminUsers.fullName,
-        role: adminUsers.role,
-        isActive: adminUsers.isActive,
-        lastLoginAt: adminUsers.lastLoginAt,
-        createdAt: adminUsers.createdAt,
-      })
-      .from(adminUsers)
-      .where(eq(adminUsers.id, id));
-
-    if (!user || !user.isActive) {
-      throw new UnauthorizedException('Akun staf tidak ditemukan atau telah dinonaktifkan');
-    }
-
-    return {
-      ...user,
-      name: user.fullName,
-      uiRole: mapStaffUiRole(user.role),
     };
   }
 
@@ -332,32 +361,38 @@ export class AuthService implements OnModuleInit {
     };
   }
 
-  async revokeSession(userId: string): Promise<void> {
+  async revokeSession(userId: string, expectedTokenVersion: number): Promise<void> {
     await this.db
       .update(adminUsers)
       .set({
         tokenVersion: sql`${adminUsers.tokenVersion} + 1`,
         updatedAt: new Date(),
       })
-      .where(eq(adminUsers.id, userId));
+      .where(and(eq(adminUsers.id, userId), eq(adminUsers.tokenVersion, expectedTokenVersion)));
+    this.logger.log(`[AUDIT] auth_logout userId=${userId} expectedTokenVersion=${expectedTokenVersion}`);
   }
 }
 
 @Injectable()
 export class AdminAuthGuard implements CanActivate {
+  private readonly logger = new Logger(AdminAuthGuard.name);
+
   constructor(private readonly authService: AuthService) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
+    const path = request?.url ?? 'unknown';
 
     // Fix-14 (F-M01): Cookie-only auth (HttpOnly sangray_staff_session). Header Authorization: Bearer ditolak.
     const token = extractStaffSessionCookie(request);
     if (!token) {
+      this.logger.warn(`[AUDIT] auth_guard_rejected reason=missing_cookie path=${path}`);
       throw new UnauthorizedException('Sesi autentikasi wajib disertakan');
     }
 
     const payload = this.authService.verifyToken(token);
     if (!payload) {
+      this.logger.warn(`[AUDIT] auth_guard_rejected reason=invalid_or_expired_token path=${path}`);
       throw new UnauthorizedException('Token tidak valid atau telah kedaluwarsa');
     }
 
@@ -370,6 +405,8 @@ export class AdminAuthGuard implements CanActivate {
 
 @Injectable()
 export class RolesGuard implements CanActivate {
+  private readonly logger = new Logger(RolesGuard.name);
+
   constructor(private readonly reflector: Reflector) {}
 
   canActivate(context: ExecutionContext): boolean {
@@ -378,17 +415,24 @@ export class RolesGuard implements CanActivate {
       context.getClass(),
     ]);
 
+    const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
+    const path = request?.url ?? 'unknown';
+
     if (!requiredRoles || requiredRoles.length === 0) {
-      return true;
+      this.logger.warn(`[AUDIT] rbac_denied reason=missing_roles_metadata path=${path}`);
+      throw new ForbiddenException('Akses ditolak: konfigurasi role endpoint tidak ditemukan');
     }
 
-    const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
     const user = request.adminUser ?? request.user;
     if (!user) {
+      this.logger.warn(`[AUDIT] rbac_denied reason=missing_user path=${path}`);
       throw new UnauthorizedException('Sesi autentikasi tidak ditemukan');
     }
 
     if (!requiredRoles.includes(user.role as StaffRole)) {
+      this.logger.warn(
+        `[AUDIT] rbac_denied userId=${user.id} role=${user.role} required=${requiredRoles.join(',')} path=${path}`,
+      );
       throw new ForbiddenException('Peran akun Anda tidak memiliki izin untuk mengakses resource ini');
     }
 
@@ -437,13 +481,16 @@ export class AdminAuthController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const token = extractStaffSessionCookie(req);
-    if (token) {
-      const payload = this.authService.verifyToken(token);
-      if (payload) {
-        await this.authService.revokeSession(payload.sub);
+    try {
+      if (token) {
+        const payload = this.authService.verifyToken(token);
+        if (payload) {
+          await this.authService.revokeSession(payload.sub, payload.tv);
+        }
       }
+    } finally {
+      res.clearCookie(SANGRAY_STAFF_COOKIE, buildStaffCookieOptions(this.authService.isProduction()));
     }
-    res.clearCookie(SANGRAY_STAFF_COOKIE, buildStaffCookieOptions(this.authService.isProduction()));
     return { ok: true };
   }
 

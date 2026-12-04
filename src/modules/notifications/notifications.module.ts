@@ -1,9 +1,11 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
+  Logger,
   Module,
   Param,
   ParseUUIDPipe,
@@ -13,9 +15,17 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { ZodValidationPipe } from '../../common/http.common';
 import { DatabaseModule } from '../../database/database.module';
-import { AdminAuthGuard, AuthModule, Roles, RolesGuard } from '../auth/auth.module';
+import {
+  AdminAuthGuard,
+  AdminProfile,
+  AuthModule,
+  ExecutionContextUser,
+  Roles,
+  RolesGuard,
+} from '../auth/auth.module';
 import {
   BroadcastNotificationDto,
   broadcastNotificationSchema,
@@ -25,6 +35,8 @@ import {
   pushSubscribeSchema,
   PushUnsubscribeDto,
   pushUnsubscribeSchema,
+  UpdateBroadcastDto,
+  updateBroadcastSchema,
 } from './notifications.dto';
 import { NotificationsService } from './notifications.service';
 
@@ -33,6 +45,7 @@ export class PublicNotificationsController {
   constructor(private readonly notificationsService: NotificationsService) {}
 
   @Get('public')
+  @Throttle({ default: { ttl: 60000, limit: 30 } })
   listPublic(
     @Query('since') since?: string,
     @Query('category') category?: string,
@@ -46,6 +59,7 @@ export class PublicNotificationsController {
   }
 
   @Post('guest-orders')
+  @Throttle({ default: { ttl: 60000, limit: 10 } })
   @HttpCode(HttpStatus.OK)
   listGuestOrders(
     @Body(new ZodValidationPipe(guestOrderNotificationsSchema))
@@ -60,6 +74,7 @@ export class PublicNotificationsController {
   }
 
   @Post('push/subscribe')
+  @Throttle({ default: { ttl: 60000, limit: 10 } })
   @HttpCode(HttpStatus.OK)
   subscribeGuest(
     @Body(new ZodValidationPipe(pushSubscribeSchema)) body: PushSubscribeDto,
@@ -71,6 +86,7 @@ export class PublicNotificationsController {
   }
 
   @Post('push/unsubscribe')
+  @Throttle({ default: { ttl: 60000, limit: 10 } })
   @HttpCode(HttpStatus.OK)
   unsubscribeGuest(
     @Body(new ZodValidationPipe(pushUnsubscribeSchema)) body: PushUnsubscribeDto,
@@ -84,8 +100,10 @@ export class PublicNotificationsController {
 
 @Controller('admin/notifications')
 @UseGuards(AdminAuthGuard, RolesGuard)
-@Roles('owner', 'manager', 'staff', 'courier')
+@Roles('owner', 'courier')
 export class AdminNotificationsController {
+  private readonly logger = new Logger(AdminNotificationsController.name);
+
   constructor(private readonly notificationsService: NotificationsService) {}
 
   @Get()
@@ -94,7 +112,7 @@ export class AdminNotificationsController {
     @Query('limit') limit?: string,
   ) {
     return this.notificationsService.listStaffNotifications(
-      req.user?.role ?? 'staff',
+      req.user?.role ?? 'courier',
       limit ? Number(limit) : 50,
     );
   }
@@ -102,7 +120,7 @@ export class AdminNotificationsController {
   @Patch('read-all')
   markAllRead(@Req() req: { user?: { id: string; role: string } }) {
     return this.notificationsService.markAllStaffNotificationsRead(
-      req.user?.role ?? 'staff',
+      req.user?.role ?? 'courier',
     );
   }
 
@@ -113,12 +131,12 @@ export class AdminNotificationsController {
   ) {
     return this.notificationsService.markStaffNotificationRead(
       id,
-      req.user?.role ?? 'staff',
+      req.user?.role ?? 'courier',
     );
   }
 
   @Get('broadcasts')
-  @Roles('owner', 'manager', 'staff')
+  @Roles('owner')
   listBroadcasts(@Query('limit') limit?: string) {
     return this.notificationsService.listAdminBroadcasts(
       limit ? Number(limit) : 30,
@@ -127,13 +145,59 @@ export class AdminNotificationsController {
 
   @Post('broadcast')
   @HttpCode(HttpStatus.CREATED)
-  @Roles('owner', 'manager')
-  createBroadcast(
+  @Roles('owner')
+  async createBroadcast(
     @Body(new ZodValidationPipe(broadcastNotificationSchema))
     body: BroadcastNotificationDto,
-    @Req() req: { user?: { id: string } },
+    @ExecutionContextUser() actor?: AdminProfile,
+    @Req() req?: { adminUser?: AdminProfile; user?: AdminProfile },
   ) {
-    return this.notificationsService.createAdminBroadcast(body, req.user?.id);
+    const resolved =
+      actor && typeof actor === 'object' && 'id' in actor
+        ? actor
+        : (req?.adminUser ?? req?.user ?? (actor as unknown as { adminUser?: AdminProfile; user?: AdminProfile })?.adminUser ?? (actor as unknown as { user?: AdminProfile })?.user);
+    const res = await this.notificationsService.createAdminBroadcast(body, resolved?.id);
+    this.logger.log(
+      `[AUDIT] notification_broadcast target=${res.notification.id} adminUserId=${resolved?.id ?? 'unknown'} role=${resolved?.role ?? 'unknown'}`,
+    );
+    return res;
+  }
+
+  @Patch('broadcasts/:id')
+  @Roles('owner')
+  async updateBroadcast(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(updateBroadcastSchema)) body: UpdateBroadcastDto,
+    @ExecutionContextUser() actor?: AdminProfile,
+    @Req() req?: { adminUser?: AdminProfile; user?: AdminProfile },
+  ) {
+    const resolved =
+      actor && typeof actor === 'object' && 'id' in actor
+        ? actor
+        : (req?.adminUser ?? req?.user);
+    const updated = await this.notificationsService.updateAdminBroadcast(id, body);
+    this.logger.log(
+      `[AUDIT] notification_broadcast_update target=${id} adminUserId=${resolved?.id ?? 'unknown'} role=${resolved?.role ?? 'unknown'}`,
+    );
+    return updated;
+  }
+
+  @Delete('broadcasts/:id')
+  @Roles('owner')
+  async deleteBroadcast(
+    @Param('id', ParseUUIDPipe) id: string,
+    @ExecutionContextUser() actor?: AdminProfile,
+    @Req() req?: { adminUser?: AdminProfile; user?: AdminProfile },
+  ) {
+    const resolved =
+      actor && typeof actor === 'object' && 'id' in actor
+        ? actor
+        : (req?.adminUser ?? req?.user);
+    const res = await this.notificationsService.deleteAdminBroadcast(id);
+    this.logger.log(
+      `[AUDIT] notification_broadcast_delete target=${id} adminUserId=${resolved?.id ?? 'unknown'} role=${resolved?.role ?? 'unknown'}`,
+    );
+    return res;
   }
 
   @Post('push/subscribe')

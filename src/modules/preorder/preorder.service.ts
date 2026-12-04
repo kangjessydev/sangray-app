@@ -48,12 +48,21 @@ export class PreorderService {
   async getActiveBatch() {
     const now = new Date();
     const [batch] = await this.db
-      .select()
+      .select({
+        id: poBatches.id,
+        name: poBatches.name,
+        description: poBatches.description,
+        orderOpensAt: poBatches.orderOpensAt,
+        orderClosesAt: poBatches.orderClosesAt,
+        deliveryDate: poBatches.deliveryDate,
+        deliveryNotes: poBatches.deliveryNotes,
+        maxQuota: poBatches.maxQuota,
+      })
       .from(poBatches)
       .where(
         and(
           eq(poBatches.isActive, true),
-          sql`${poBatches.orderClosesAt} > ${now}`,
+          sql`${poBatches.orderClosesAt} >= ${now}`,
         ),
       )
       .orderBy(
@@ -63,7 +72,12 @@ export class PreorderService {
       .limit(1);
 
     if (!batch) {
-      return null;
+      return {
+        batch: null,
+        isOpen: false,
+        remainingQuota: null,
+        products: [],
+      };
     }
 
     // Hitung kuota terpakai akurat dari orders (mengecualikan status 'cancelled')
@@ -84,9 +98,15 @@ export class PreorderService {
     const remainingQuota =
       batch.maxQuota !== null ? Math.max(0, batch.maxQuota - bookedCount) : null;
 
-    const batchWithQuota = {
-      ...batch,
-      bookedCount,
+    const batchPublic = {
+      id: batch.id,
+      name: batch.name,
+      description: batch.description,
+      orderOpensAt: batch.orderOpensAt,
+      orderClosesAt: batch.orderClosesAt,
+      deliveryDate: batch.deliveryDate,
+      deliveryNotes: batch.deliveryNotes,
+      maxQuota: batch.maxQuota,
       remainingQuota,
     };
 
@@ -123,8 +143,7 @@ export class PreorderService {
 
     if (batchProducts.length === 0) {
       return {
-        batch: batchWithQuota,
-        bookedCount,
+        batch: batchPublic,
         remainingQuota,
         products: [],
         isOpen,
@@ -133,9 +152,16 @@ export class PreorderService {
 
     const productIds = batchProducts.map((p) => p.id);
 
-    // Muat relasi variants
+    // Muat relasi variants (explicit projection)
     const variants = await this.db
-      .select()
+      .select({
+        id: productVariants.id,
+        productId: productVariants.productId,
+        name: productVariants.name,
+        priceAdjustment: productVariants.priceAdjustment,
+        icon: productVariants.icon,
+        isAvailable: productVariants.isAvailable,
+      })
       .from(productVariants)
       .where(
         and(
@@ -145,9 +171,18 @@ export class PreorderService {
       )
       .orderBy(asc(productVariants.name));
 
-    // Muat relasi addon groups dan options
+    // Muat relasi addon groups dan options (explicit projection)
     const groups = await this.db
-      .select()
+      .select({
+        id: productAddonGroups.id,
+        productId: productAddonGroups.productId,
+        name: productAddonGroups.name,
+        minSelections: productAddonGroups.minSelections,
+        maxSelections: productAddonGroups.maxSelections,
+        displayType: productAddonGroups.displayType,
+        visibleVariantIds: productAddonGroups.visibleVariantIds,
+        sortOrder: productAddonGroups.sortOrder,
+      })
       .from(productAddonGroups)
       .where(
         and(
@@ -161,7 +196,17 @@ export class PreorderService {
     const options =
       groupIds.length > 0
         ? await this.db
-            .select()
+            .select({
+              id: productAddonOptions.id,
+              groupId: productAddonOptions.groupId,
+              name: productAddonOptions.name,
+              price: productAddonOptions.price,
+              description: productAddonOptions.description,
+              badge: productAddonOptions.badge,
+              icon: productAddonOptions.icon,
+              isAvailable: productAddonOptions.isAvailable,
+              sortOrder: productAddonOptions.sortOrder,
+            })
             .from(productAddonOptions)
             .where(
               and(
@@ -176,8 +221,15 @@ export class PreorderService {
     for (const opt of options) {
       if (!optionsByGroup[opt.groupId]) optionsByGroup[opt.groupId] = [];
       optionsByGroup[opt.groupId].push({
-        ...opt,
+        id: opt.id,
+        groupId: opt.groupId,
+        name: opt.name,
         price: opt.price.toString(),
+        description: opt.description,
+        badge: opt.badge,
+        icon: opt.icon,
+        isAvailable: opt.isAvailable,
+        sortOrder: opt.sortOrder,
       });
     }
 
@@ -185,7 +237,14 @@ export class PreorderService {
     for (const grp of groups) {
       if (!groupsByProduct[grp.productId]) groupsByProduct[grp.productId] = [];
       groupsByProduct[grp.productId].push({
-        ...grp,
+        id: grp.id,
+        productId: grp.productId,
+        name: grp.name,
+        minSelections: grp.minSelections,
+        maxSelections: grp.maxSelections,
+        displayType: grp.displayType,
+        visibleVariantIds: grp.visibleVariantIds,
+        sortOrder: grp.sortOrder,
         options: optionsByGroup[grp.id] || [],
       });
     }
@@ -194,22 +253,36 @@ export class PreorderService {
     for (const v of variants) {
       if (!variantsByProduct[v.productId]) variantsByProduct[v.productId] = [];
       variantsByProduct[v.productId].push({
-        ...v,
+        id: v.id,
+        productId: v.productId,
+        name: v.name,
         priceAdjustment: v.priceAdjustment.toString(),
+        icon: v.icon,
+        isAvailable: v.isAvailable,
       });
     }
 
     const hydratedProducts = batchProducts.map((p) => ({
-      ...p,
+      id: p.id,
+      name: p.name,
+      slug: p.slug,
+      description: p.description,
+      imagePath: p.imagePath,
       price: p.price.toString(),
       originalPrice: p.originalPrice ? p.originalPrice.toString() : null,
+      isAvailable: p.isAvailable,
+      isActive: p.isActive,
+      isPreorder: p.isPreorder,
+      poBatchId: p.poBatchId,
+      preorderLeadDays: p.preorderLeadDays,
+      preorderNote: p.preorderNote,
+      categoryName: p.categoryName,
       variants: variantsByProduct[p.id] || [],
       addonGroups: groupsByProduct[p.id] || [],
     }));
 
     return {
-      batch: batchWithQuota,
-      bookedCount,
+      batch: batchPublic,
       remainingQuota,
       products: hydratedProducts,
       isOpen,
@@ -258,48 +331,79 @@ export class PreorderService {
   }
 
   async updateBatch(id: string, dto: UpdatePoBatchDto) {
-    const existing = await this.getBatchById(id);
-
-    const effectiveOpensAt =
-      dto.orderOpensAt !== undefined ? new Date(dto.orderOpensAt) : existing.orderOpensAt;
-    const effectiveClosesAt =
-      dto.orderClosesAt !== undefined ? new Date(dto.orderClosesAt) : existing.orderClosesAt;
-    const effectiveDeliveryDate =
-      dto.deliveryDate !== undefined ? dto.deliveryDate : existing.deliveryDate;
-
-    if (effectiveClosesAt.getTime() <= effectiveOpensAt.getTime()) {
-      throw new BadRequestException(
-        'Tanggal tutup pemesanan (orderClosesAt) harus setelah tanggal buka (orderOpensAt)',
-      );
-    }
-
-    if (!isDeliveryDateOnOrAfterClose(effectiveDeliveryDate, effectiveClosesAt)) {
-      throw new BadRequestException(
-        'Tanggal pengiriman (deliveryDate) tidak boleh lebih awal dari tanggal tutup pemesanan (orderClosesAt)',
-      );
-    }
-
-    const updatePayload: Record<string, unknown> = {
-      updatedAt: new Date(),
-    };
-
-    if (dto.name !== undefined) updatePayload.name = dto.name;
-    if (dto.description !== undefined) updatePayload.description = dto.description;
-    if (dto.orderOpensAt !== undefined) updatePayload.orderOpensAt = effectiveOpensAt;
-    if (dto.orderClosesAt !== undefined) updatePayload.orderClosesAt = effectiveClosesAt;
-    if (dto.deliveryDate !== undefined) updatePayload.deliveryDate = effectiveDeliveryDate;
-    if (dto.deliveryNotes !== undefined) updatePayload.deliveryNotes = dto.deliveryNotes;
-    if (dto.maxQuota !== undefined) updatePayload.maxQuota = dto.maxQuota;
-    if (dto.isActive !== undefined) updatePayload.isActive = dto.isActive;
-
     try {
-      const [updated] = await this.db
-        .update(poBatches)
-        .set(updatePayload)
-        .where(eq(poBatches.id, id))
-        .returning();
+      return await this.db.transaction(async (tx) => {
+        const [existing] = await tx
+          .select()
+          .from(poBatches)
+          .where(eq(poBatches.id, id))
+          .for('update');
 
-      return updated;
+        if (!existing) {
+          throw new NotFoundException(`Batch Pre-Order dengan ID '${id}' tidak ditemukan`);
+        }
+
+        const effectiveOpensAt =
+          dto.orderOpensAt !== undefined ? new Date(dto.orderOpensAt) : existing.orderOpensAt;
+        const effectiveClosesAt =
+          dto.orderClosesAt !== undefined ? new Date(dto.orderClosesAt) : existing.orderClosesAt;
+        const effectiveDeliveryDate =
+          dto.deliveryDate !== undefined ? dto.deliveryDate : existing.deliveryDate;
+
+        if (effectiveClosesAt.getTime() <= effectiveOpensAt.getTime()) {
+          throw new BadRequestException(
+            'Tanggal tutup pemesanan (orderClosesAt) harus setelah tanggal buka (orderOpensAt)',
+          );
+        }
+
+        if (!isDeliveryDateOnOrAfterClose(effectiveDeliveryDate, effectiveClosesAt)) {
+          throw new BadRequestException(
+            'Tanggal pengiriman (deliveryDate) tidak boleh lebih awal dari tanggal tutup pemesanan (orderClosesAt)',
+          );
+        }
+
+        if (dto.maxQuota !== undefined && dto.maxQuota !== null) {
+          const [quotaRow] = await tx
+            .select({
+              bookedCount: sql<number>`coalesce(sum(${orderItems.quantity}), 0)::int`,
+            })
+            .from(orderItems)
+            .innerJoin(orders, eq(orderItems.orderId, orders.id))
+            .where(and(eq(orders.poBatchId, id), ne(orders.status, 'cancelled')));
+
+          const bookedCount = Number(quotaRow?.bookedCount ?? 0);
+          if (dto.maxQuota < bookedCount) {
+            throw new ConflictException(
+              `maxQuota (${dto.maxQuota}) tidak boleh lebih kecil dari jumlah pesanan aktif (${bookedCount})`,
+            );
+          }
+        }
+
+        const updatePayload: Record<string, unknown> = {
+          updatedAt: new Date(),
+        };
+
+        if (dto.name !== undefined) updatePayload.name = dto.name;
+        if (dto.description !== undefined) updatePayload.description = dto.description;
+        if (dto.orderOpensAt !== undefined) updatePayload.orderOpensAt = effectiveOpensAt;
+        if (dto.orderClosesAt !== undefined) updatePayload.orderClosesAt = effectiveClosesAt;
+        if (dto.deliveryDate !== undefined) updatePayload.deliveryDate = effectiveDeliveryDate;
+        if (dto.deliveryNotes !== undefined) updatePayload.deliveryNotes = dto.deliveryNotes;
+        if (dto.maxQuota !== undefined) updatePayload.maxQuota = dto.maxQuota;
+        if (dto.isActive !== undefined) updatePayload.isActive = dto.isActive;
+
+        const [updated] = await tx
+          .update(poBatches)
+          .set(updatePayload)
+          .where(eq(poBatches.id, id))
+          .returning();
+
+        if (!updated) {
+          throw new NotFoundException(`Batch Pre-Order dengan ID '${id}' tidak ditemukan`);
+        }
+
+        return updated;
+      });
     } catch (err) {
       rethrowMappedPgError(err);
     }
@@ -328,16 +432,16 @@ export class PreorderService {
           .from(promotions)
           .where(eq(promotions.poBatchId, id));
 
-        if (orderCount > 0 || promoCount > 0) {
+        const [{ productCount }] = await tx
+          .select({ productCount: sql<number>`count(*)::int` })
+          .from(products)
+          .where(eq(products.poBatchId, id));
+
+        if (orderCount > 0 || promoCount > 0 || productCount > 0) {
           throw new ConflictException(
-            'Batch Pre-Order tidak dapat dihapus karena masih memiliki riwayat pesanan atau promo terkait. Silakan nonaktifkan/arsipkan batch (isActive: false).',
+            'Batch Pre-Order tidak dapat dihapus karena masih memiliki produk, riwayat pesanan, atau promo terkait. Lepas tautan produk atau nonaktifkan/arsipkan batch (isActive: false).',
           );
         }
-
-        await tx
-          .update(products)
-          .set({ poBatchId: null })
-          .where(eq(products.poBatchId, id));
 
         const [deleted] = await tx
           .delete(poBatches)

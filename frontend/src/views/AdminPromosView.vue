@@ -127,9 +127,9 @@ async function handleConfirmDelete(): Promise<void> {
     </StaffPageHeader>
 
     <main class="max-w-md mx-auto px-4 pt-4 space-y-4">
-      <!-- Switcher Tab: Aturan Promo vs Banner Beranda -->
+      <!-- Switcher Tab: Aturan Promo vs Banner Beranda (Neutral Elevated) -->
       <div
-        class="grid grid-cols-2 p-1 rounded-2xl bg-white border border-gray-200/80 shadow-xs gap-1"
+        class="grid grid-cols-2 p-1 rounded-2xl bg-[#E8ECE9] gap-1"
         role="tablist"
         aria-label="Bagian manajemen promo dan banner"
       >
@@ -141,16 +141,16 @@ async function handleConfirmDelete(): Promise<void> {
           :class="[
             'h-10 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]',
             activeTab === 'promos'
-              ? 'bg-[#0F3822] text-white shadow-xs'
+              ? 'bg-white text-gray-900 shadow-xs'
               : 'text-gray-600 hover:text-gray-900',
           ]"
         >
-          <Tag class="w-3.5 h-3.5" />
+          <Tag class="w-3.5 h-3.5" :class="activeTab === 'promos' ? 'text-[#0F3822]' : 'text-gray-500'" aria-hidden="true" />
           <span>Aturan Promo</span>
           <span
             :class="[
               'text-[10px] px-1.5 py-0.5 rounded-full tabular-nums',
-              activeTab === 'promos' ? 'bg-white/20 text-white' : 'bg-[#F7FAF8] text-gray-600',
+              activeTab === 'promos' ? 'bg-[#EAF2EC] text-[#0F3822]' : 'bg-white/70 text-gray-600',
             ]"
           >
             {{ promos.length }}
@@ -165,16 +165,16 @@ async function handleConfirmDelete(): Promise<void> {
           :class="[
             'h-10 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]',
             activeTab === 'banners'
-              ? 'bg-[#0F3822] text-white shadow-xs'
+              ? 'bg-white text-gray-900 shadow-xs'
               : 'text-gray-600 hover:text-gray-900',
           ]"
         >
-          <ImageIcon class="w-3.5 h-3.5" />
+          <ImageIcon class="w-3.5 h-3.5" :class="activeTab === 'banners' ? 'text-[#0F3822]' : 'text-gray-500'" aria-hidden="true" />
           <span>Banner Beranda</span>
           <span
             :class="[
               'text-[10px] px-1.5 py-0.5 rounded-full tabular-nums',
-              activeTab === 'banners' ? 'bg-white/20 text-white' : 'bg-[#F7FAF8] text-gray-600',
+              activeTab === 'banners' ? 'bg-[#EAF2EC] text-[#0F3822]' : 'bg-white/70 text-gray-600',
             ]"
           >
             {{ bannerStats.total }}
@@ -213,15 +213,16 @@ async function handleConfirmDelete(): Promise<void> {
           </button>
         </div>
 
-        <!-- Filter Chip (Wrapping Chip Flow) -->
-        <div class="flex flex-wrap gap-2" role="group" aria-label="Filter jenis promo">
+        <!-- Filter Chip (1 Baris Horizontal Scroll) -->
+        <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5" role="group" aria-label="Filter jenis promo">
           <button
             v-for="opt in PROMO_TYPE_OPTIONS"
             :key="opt.value"
             type="button"
+            :aria-pressed="activeFilter === opt.value"
             @click="activeFilter = opt.value"
             :class="[
-              'px-3 py-1.5 rounded-full text-xs font-bold border transition-colors duration-150 flex items-center gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]',
+              'min-h-9 px-3 py-1.5 rounded-full text-xs font-bold border whitespace-nowrap shrink-0 transition-colors duration-150 flex items-center gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]',
               activeFilter === opt.value
                 ? 'bg-[#0F3822] text-white border-[#0F3822]'
                 : 'bg-white text-gray-700 border-gray-200 hover:bg-[#F7FAF8]',

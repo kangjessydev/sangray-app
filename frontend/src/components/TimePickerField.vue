@@ -81,16 +81,8 @@ function selectPreset(preset: string) {
   const parsed = parseHHmm(preset);
   draftHour.value = parsed.hour;
   draftMinute.value = parsed.minute;
-  void nextTick(() => {
-    hourListRef.value?.querySelector<HTMLElement>('[data-active="true"]')?.scrollIntoView({
-      block: 'center',
-      behavior: 'smooth',
-    });
-    minuteListRef.value?.querySelector<HTMLElement>('[data-active="true"]')?.scrollIntoView({
-      block: 'center',
-      behavior: 'smooth',
-    });
-  });
+  emit('update:modelValue', `${parsed.hour}:${parsed.minute}`);
+  isOpen.value = false;
 }
 
 function confirmTime() {

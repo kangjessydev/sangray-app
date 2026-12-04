@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { Bell, CheckCheck, ChevronRight, Loader2, Volume2 } from 'lucide-vue-next';
+import { Bell, CheckCheck, ChevronRight, Loader2, Monitor, Repeat, Volume2 } from 'lucide-vue-next';
 import BottomSheet from '@/components/BottomSheet.vue';
 import { useToastStore } from '@/stores/toast';
 import {
@@ -48,6 +48,13 @@ const activeRoleSoundEnabled = computed(() =>
     ? props.notificationSettings.adminSoundEnabled
     : props.notificationSettings.courierSoundEnabled,
 );
+const persistentRingEnabled = computed(
+  () => props.notificationSettings.persistentRingEnabled !== false,
+);
+const keepScreenAwake = computed(() => Boolean(props.notificationSettings.keepScreenAwake));
+const supportsWakeLock = computed(
+  () => typeof navigator !== 'undefined' && 'wakeLock' in navigator,
+);
 
 const isPushSubscribed = computed(() => pushStatus.value === 'subscribed');
 
@@ -55,6 +62,7 @@ const pushStatusLabel = computed(() => {
   if (pushStatus.value === 'subscribed') return 'Aktif di perangkat ini';
   if (pushStatus.value === 'denied') return 'Diblokir di pengaturan browser';
   if (pushStatus.value === 'ios_needs_install') return 'Tambahkan ke Layar Utama (iOS)';
+  if (pushStatus.value === 'server_error') return 'Gagal terhubung ke server';
   if (pushStatus.value === 'server_disabled') return 'Belum diaktifkan oleh server';
   if (pushStatus.value === 'unsupported') return 'Browser tidak mendukung';
   return 'Belum diaktifkan';
@@ -147,13 +155,49 @@ function testNotificationSound(): void {
   toastStore.success('Suara dering pesanan berhasil diuji.');
 }
 
+function togglePersistentRing(): void {
+  const nextVal = !persistentRingEnabled.value;
+  emit(
+    'update:notificationSettings',
+    saveNotificationSettings({
+      ...props.notificationSettings,
+      persistentRingEnabled: nextVal,
+    }),
+  );
+  toastStore.success(
+    nextVal ? 'Dering berulang Mode Kasir diaktifkan.' : 'Dering berulang Mode Kasir dimatikan.',
+  );
+}
+
+function toggleKeepScreenAwake(): void {
+  if (!supportsWakeLock.value) {
+    toastStore.error('Browser ini belum mendukung fitur layar tetap menyala.');
+    return;
+  }
+  const nextVal = !keepScreenAwake.value;
+  emit(
+    'update:notificationSettings',
+    saveNotificationSettings({
+      ...props.notificationSettings,
+      keepScreenAwake: nextVal,
+    }),
+  );
+  toastStore.success(
+    nextVal ? 'Layar kasir dijaga tetap menyala.' : 'Pengaturan layar tetap menyala dimatikan.',
+  );
+}
+
 async function handleClickStaffNotif(item: ServerNotificationItem) {
   if (!item.isRead) {
     item.isRead = true;
     staffUnreadCount.value = Math.max(0, staffUnreadCount.value - 1);
-    void markStaffNotificationRead(item.id).catch(() => {});
+    void markStaffNotificationRead(item.id).catch(() => {
+      item.isRead = false;
+      staffUnreadCount.value += 1;
+      toastStore.error('Gagal menandai notifikasi telah dibaca.');
+    });
   }
-  if (item.targetPath && item.targetPath.startsWith('/')) {
+  if (item.targetPath && item.targetPath.startsWith('/') && !item.targetPath.startsWith('//')) {
     emit('update:open', false);
     await router.push(item.targetPath);
   }
@@ -161,12 +205,16 @@ async function handleClickStaffNotif(item: ServerNotificationItem) {
 
 async function handleMarkAllRead() {
   if (staffUnreadCount.value === 0) return;
+  const prevNotifs = staffNotifs.value.map((n) => ({ ...n }));
+  const prevUnread = staffUnreadCount.value;
   staffNotifs.value = staffNotifs.value.map((n) => ({ ...n, isRead: true }));
   staffUnreadCount.value = 0;
   try {
     await markAllStaffNotificationsRead();
   } catch {
-    // Abaikan jika gagal sementara
+    staffNotifs.value = prevNotifs;
+    staffUnreadCount.value = prevUnread;
+    toastStore.error('Gagal menandai semua notifikasi telah dibaca.');
   }
 }
 </script>
@@ -257,6 +305,71 @@ async function handleMarkAllRead() {
             <span>Tes Bunyi Notifikasi</span>
           </button>
         </div>
+
+        <!-- Mode Kasir: Dering Berulang & Wake Lock (Khusus Admin) -->
+        <template v-if="activeRole === 'ADMIN'">
+          <div class="p-3.5 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="h-9 w-9 rounded-xl bg-white border border-gray-200/80 text-[#0F3822] flex items-center justify-center shrink-0">
+                <Repeat class="h-4 w-4" />
+              </div>
+              <div class="min-w-0">
+                <p class="text-xs font-bold text-gray-900">Dering Berulang (Mode Kasir)</p>
+                <p class="text-[11px] text-gray-500">
+                  Ulangi dering tiap 5 detik sampai pesanan dibuka
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              :aria-checked="persistentRingEnabled"
+              :disabled="!activeRoleSoundEnabled"
+              aria-label="Aktifkan dering berulang Mode Kasir"
+              class="relative inline-flex h-6 w-11 p-0.5 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-40"
+              :class="persistentRingEnabled && activeRoleSoundEnabled ? 'bg-[#0F3822]' : 'bg-gray-300'"
+              @click="togglePersistentRing"
+            >
+              <span
+                class="inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform"
+                :class="persistentRingEnabled && activeRoleSoundEnabled ? 'translate-x-5' : 'translate-x-0'"
+              />
+            </button>
+          </div>
+
+          <div class="p-3.5 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="h-9 w-9 rounded-xl bg-white border border-gray-200/80 text-[#0F3822] flex items-center justify-center shrink-0">
+                <Monitor class="h-4 w-4" />
+              </div>
+              <div class="min-w-0">
+                <p class="text-xs font-bold text-gray-900">Jaga Layar Tetap Menyala</p>
+                <p class="text-[11px] text-gray-500">
+                  {{
+                    supportsWakeLock
+                      ? 'Mencegah layar HP/tablet kasir mati otomatis'
+                      : 'Tidak didukung oleh browser ini'
+                  }}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              :aria-checked="keepScreenAwake"
+              :disabled="!supportsWakeLock"
+              aria-label="Jaga layar kasir tetap menyala"
+              class="relative inline-flex h-6 w-11 p-0.5 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-40"
+              :class="keepScreenAwake ? 'bg-[#0F3822]' : 'bg-gray-300'"
+              @click="toggleKeepScreenAwake"
+            >
+              <span
+                class="inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform"
+                :class="keepScreenAwake ? 'translate-x-5' : 'translate-x-0'"
+              />
+            </button>
+          </div>
+        </template>
       </div>
 
       <!-- Aktivitas Notifikasi Terakhir -->

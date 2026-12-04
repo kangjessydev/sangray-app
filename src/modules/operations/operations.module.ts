@@ -49,6 +49,8 @@ import {
   toggleEmergencySchema,
   UpdateOperationsSettingsDto,
   updateOperationsSettingsSchema,
+  UpdateCourierStatusDto,
+  updateCourierStatusSchema,
   updatePickupSlotRulesSchema,
 } from './operations.dto';
 
@@ -952,75 +954,7 @@ export class OperationsService implements OnModuleInit {
       })),
     };
 
-    const deliveryOperations: DeliveryOperationsSettingsDto = {
-      isCafeCourierOnline:
-        typeof rawDelivery?.isCafeCourierOnline === 'boolean'
-          ? rawDelivery.isCafeCourierOnline
-          : DEFAULT_DELIVERY_OPERATIONS.isCafeCourierOnline,
-      courierMaxDistanceKm:
-        typeof rawDelivery?.courierMaxDistanceKm === 'number'
-          ? rawDelivery.courierMaxDistanceKm
-          : DEFAULT_DELIVERY_OPERATIONS.courierMaxDistanceKm,
-      courierActiveSlots: Array.isArray(rawDelivery?.courierActiveSlots)
-        ? rawDelivery.courierActiveSlots
-        : DEFAULT_DELIVERY_OPERATIONS.courierActiveSlots,
-      cafeCourierStartTime:
-        typeof rawDelivery?.cafeCourierStartTime === 'string'
-          ? rawDelivery.cafeCourierStartTime
-          : DEFAULT_DELIVERY_OPERATIONS.cafeCourierStartTime,
-      cafeCourierEndTime:
-        typeof rawDelivery?.cafeCourierEndTime === 'string'
-          ? rawDelivery.cafeCourierEndTime
-          : DEFAULT_DELIVERY_OPERATIONS.cafeCourierEndTime,
-      cafeCourierFee:
-        typeof rawDelivery?.cafeCourierFee === 'number'
-          ? rawDelivery.cafeCourierFee
-          : DEFAULT_DELIVERY_OPERATIONS.cafeCourierFee,
-      isGoSendEnabled:
-        typeof rawDelivery?.isGoSendEnabled === 'boolean'
-          ? rawDelivery.isGoSendEnabled
-          : DEFAULT_DELIVERY_OPERATIONS.isGoSendEnabled,
-      gosendStartTime:
-        typeof rawDelivery?.gosendStartTime === 'string'
-          ? rawDelivery.gosendStartTime
-          : DEFAULT_DELIVERY_OPERATIONS.gosendStartTime,
-      gosendEndTime:
-        typeof rawDelivery?.gosendEndTime === 'string'
-          ? rawDelivery.gosendEndTime
-          : DEFAULT_DELIVERY_OPERATIONS.gosendEndTime,
-      gosendMaxDistanceKm:
-        typeof rawDelivery?.gosendMaxDistanceKm === 'number'
-          ? rawDelivery.gosendMaxDistanceKm
-          : DEFAULT_DELIVERY_OPERATIONS.gosendMaxDistanceKm,
-      gosendFee:
-        typeof rawDelivery?.gosendFee === 'number'
-          ? rawDelivery.gosendFee
-          : DEFAULT_DELIVERY_OPERATIONS.gosendFee,
-      gosendPeakEnabled:
-        typeof rawDelivery?.gosendPeakEnabled === 'boolean'
-          ? rawDelivery.gosendPeakEnabled
-          : DEFAULT_DELIVERY_OPERATIONS.gosendPeakEnabled,
-      gosendPeakStartTime:
-        typeof rawDelivery?.gosendPeakStartTime === 'string'
-          ? rawDelivery.gosendPeakStartTime
-          : DEFAULT_DELIVERY_OPERATIONS.gosendPeakStartTime,
-      gosendPeakEndTime:
-        typeof rawDelivery?.gosendPeakEndTime === 'string'
-          ? rawDelivery.gosendPeakEndTime
-          : DEFAULT_DELIVERY_OPERATIONS.gosendPeakEndTime,
-      gosendPeakFee:
-        typeof rawDelivery?.gosendPeakFee === 'number'
-          ? rawDelivery.gosendPeakFee
-          : DEFAULT_DELIVERY_OPERATIONS.gosendPeakFee,
-      isPickupEnabled:
-        typeof rawDelivery?.isPickupEnabled === 'boolean'
-          ? rawDelivery.isPickupEnabled
-          : DEFAULT_DELIVERY_OPERATIONS.isPickupEnabled,
-      pickupPrepMinutes:
-        typeof rawDelivery?.pickupPrepMinutes === 'number'
-          ? rawDelivery.pickupPrepMinutes
-          : DEFAULT_DELIVERY_OPERATIONS.pickupPrepMinutes,
-    };
+    const deliveryOperations = this.normalizeDeliveryOperations(rawDelivery);
 
     const businessProfile: BusinessProfileSettingsDto = {
       storeName:
@@ -1167,6 +1101,133 @@ export class OperationsService implements OnModuleInit {
 
     return this.getOperationsSettings();
   }
+
+  private normalizeDeliveryOperations(
+    rawDelivery?: Partial<DeliveryOperationsSettingsDto>,
+  ): DeliveryOperationsSettingsDto {
+    return {
+      isCafeCourierOnline:
+        typeof rawDelivery?.isCafeCourierOnline === 'boolean'
+          ? rawDelivery.isCafeCourierOnline
+          : DEFAULT_DELIVERY_OPERATIONS.isCafeCourierOnline,
+      cafeCourierOfflineReason:
+        typeof rawDelivery?.cafeCourierOfflineReason === 'string'
+          ? rawDelivery.cafeCourierOfflineReason.trim()
+          : DEFAULT_DELIVERY_OPERATIONS.cafeCourierOfflineReason,
+      courierMaxDistanceKm:
+        typeof rawDelivery?.courierMaxDistanceKm === 'number'
+          ? rawDelivery.courierMaxDistanceKm
+          : DEFAULT_DELIVERY_OPERATIONS.courierMaxDistanceKm,
+      courierActiveSlots: Array.isArray(rawDelivery?.courierActiveSlots)
+        ? rawDelivery.courierActiveSlots
+        : DEFAULT_DELIVERY_OPERATIONS.courierActiveSlots,
+      cafeCourierStartTime:
+        typeof rawDelivery?.cafeCourierStartTime === 'string'
+          ? rawDelivery.cafeCourierStartTime
+          : DEFAULT_DELIVERY_OPERATIONS.cafeCourierStartTime,
+      cafeCourierEndTime:
+        typeof rawDelivery?.cafeCourierEndTime === 'string'
+          ? rawDelivery.cafeCourierEndTime
+          : DEFAULT_DELIVERY_OPERATIONS.cafeCourierEndTime,
+      cafeCourierFee:
+        typeof rawDelivery?.cafeCourierFee === 'number'
+          ? rawDelivery.cafeCourierFee
+          : DEFAULT_DELIVERY_OPERATIONS.cafeCourierFee,
+      isGoSendEnabled:
+        typeof rawDelivery?.isGoSendEnabled === 'boolean'
+          ? rawDelivery.isGoSendEnabled
+          : DEFAULT_DELIVERY_OPERATIONS.isGoSendEnabled,
+      gosendStartTime:
+        typeof rawDelivery?.gosendStartTime === 'string'
+          ? rawDelivery.gosendStartTime
+          : DEFAULT_DELIVERY_OPERATIONS.gosendStartTime,
+      gosendEndTime:
+        typeof rawDelivery?.gosendEndTime === 'string'
+          ? rawDelivery.gosendEndTime
+          : DEFAULT_DELIVERY_OPERATIONS.gosendEndTime,
+      gosendMaxDistanceKm:
+        typeof rawDelivery?.gosendMaxDistanceKm === 'number'
+          ? rawDelivery.gosendMaxDistanceKm
+          : DEFAULT_DELIVERY_OPERATIONS.gosendMaxDistanceKm,
+      gosendFee:
+        typeof rawDelivery?.gosendFee === 'number'
+          ? rawDelivery.gosendFee
+          : DEFAULT_DELIVERY_OPERATIONS.gosendFee,
+      gosendPeakEnabled:
+        typeof rawDelivery?.gosendPeakEnabled === 'boolean'
+          ? rawDelivery.gosendPeakEnabled
+          : DEFAULT_DELIVERY_OPERATIONS.gosendPeakEnabled,
+      gosendPeakStartTime:
+        typeof rawDelivery?.gosendPeakStartTime === 'string'
+          ? rawDelivery.gosendPeakStartTime
+          : DEFAULT_DELIVERY_OPERATIONS.gosendPeakStartTime,
+      gosendPeakEndTime:
+        typeof rawDelivery?.gosendPeakEndTime === 'string'
+          ? rawDelivery.gosendPeakEndTime
+          : DEFAULT_DELIVERY_OPERATIONS.gosendPeakEndTime,
+      gosendPeakFee:
+        typeof rawDelivery?.gosendPeakFee === 'number'
+          ? rawDelivery.gosendPeakFee
+          : DEFAULT_DELIVERY_OPERATIONS.gosendPeakFee,
+      isPickupEnabled:
+        typeof rawDelivery?.isPickupEnabled === 'boolean'
+          ? rawDelivery.isPickupEnabled
+          : DEFAULT_DELIVERY_OPERATIONS.isPickupEnabled,
+      pickupPrepMinutes:
+        typeof rawDelivery?.pickupPrepMinutes === 'number'
+          ? rawDelivery.pickupPrepMinutes
+          : DEFAULT_DELIVERY_OPERATIONS.pickupPrepMinutes,
+    };
+  }
+
+  async updateCourierOnlineStatus(dto: UpdateCourierStatusDto) {
+    const now = new Date();
+    const deliveryOperations = await this.db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(appSettings)
+        .where(eq(appSettings.key, 'delivery_operations'))
+        .for('update');
+
+      const currentDelivery = this.normalizeDeliveryOperations(
+        existing?.value as Partial<DeliveryOperationsSettingsDto> | undefined,
+      );
+      const nextDelivery: DeliveryOperationsSettingsDto = {
+        ...currentDelivery,
+        isCafeCourierOnline: dto.isCafeCourierOnline,
+        cafeCourierOfflineReason: dto.isCafeCourierOnline
+          ? ''
+          : dto.offlineReason !== undefined
+            ? dto.offlineReason.trim()
+            : currentDelivery.cafeCourierOfflineReason,
+      };
+
+      await tx
+        .insert(appSettings)
+        .values({
+          key: 'delivery_operations',
+          value: nextDelivery,
+          valueType: 'json',
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: appSettings.key,
+          set: {
+            value: nextDelivery,
+            valueType: 'json',
+            updatedAt: now,
+          },
+        });
+
+      return nextDelivery;
+    });
+
+    return {
+      isCafeCourierOnline: deliveryOperations.isCafeCourierOnline,
+      cafeCourierOfflineReason: deliveryOperations.cafeCourierOfflineReason,
+      deliveryOperations,
+    };
+  }
 }
 
 @Controller('operations')
@@ -1192,7 +1253,7 @@ export class PublicOperationsController {
 
 @Controller('admin/operations')
 @UseGuards(AdminAuthGuard, RolesGuard)
-@Roles('owner', 'manager', 'staff')
+@Roles('owner')
 export class AdminOperationsController {
   private readonly logger = new Logger(AdminOperationsController.name);
 
@@ -1214,7 +1275,6 @@ export class AdminOperationsController {
   }
 
   @Put('settings')
-  @Roles('owner', 'manager')
   updateSettings(
     @Body(new ZodValidationPipe(updateOperationsSettingsSchema)) dto: UpdateOperationsSettingsDto,
     @Req() req: { adminUser?: { id?: string; role?: string }; user?: { id?: string; role?: string } },
@@ -1223,8 +1283,17 @@ export class AdminOperationsController {
     return this.service.updateOperationsSettings(dto);
   }
 
+  @Patch('courier-status')
+  @Roles('owner', 'courier')
+  updateCourierStatus(
+    @Body(new ZodValidationPipe(updateCourierStatusSchema)) dto: UpdateCourierStatusDto,
+    @Req() req: { adminUser?: { id?: string; role?: string }; user?: { id?: string; role?: string } },
+  ) {
+    this.logMutation('PATCH /admin/operations/courier-status', req);
+    return this.service.updateCourierOnlineStatus(dto);
+  }
+
   @Post('toggle-emergency')
-  @Roles('owner', 'manager')
   toggleEmergency(
     @Body(new ZodValidationPipe(toggleEmergencySchema)) dto: ToggleEmergencyDto,
     @Req() req: { adminUser?: { id?: string; role?: string }; user?: { id?: string; role?: string } },
@@ -1239,7 +1308,6 @@ export class AdminOperationsController {
   }
 
   @Post('hours')
-  @Roles('owner', 'manager')
   setHours(
     @Body(new ZodValidationPipe(businessHoursSchema)) dto: BusinessHoursDto,
     @Req() req: { adminUser?: { id?: string; role?: string }; user?: { id?: string; role?: string } },
@@ -1254,7 +1322,6 @@ export class AdminOperationsController {
   }
 
   @Post('exceptions')
-  @Roles('owner', 'manager')
   createException(
     @Body(new ZodValidationPipe(businessExceptionSchema)) dto: BusinessExceptionDto,
     @Req() req: { adminUser?: { id?: string; role?: string }; user?: { id?: string; role?: string } },
@@ -1264,7 +1331,6 @@ export class AdminOperationsController {
   }
 
   @Delete('exceptions/:id')
-  @Roles('owner', 'manager')
   deleteException(
     @Param(new ZodValidationPipe(uuidParamSchema)) params: { id: string },
     @Req() req: { adminUser?: { id?: string; role?: string }; user?: { id?: string; role?: string } },
@@ -1279,7 +1345,6 @@ export class AdminOperationsController {
   }
 
   @Patch('pickup-rules/:id')
-  @Roles('owner', 'manager')
   updatePickupRules(
     @Param(new ZodValidationPipe(uuidParamSchema)) params: { id: string },
     @Body(new ZodValidationPipe(updatePickupSlotRulesSchema)) dto: Partial<PickupSlotRulesDto>,

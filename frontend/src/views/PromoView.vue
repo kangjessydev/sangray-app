@@ -147,9 +147,15 @@ onUnmounted(() => {
 
 const normalizedPromoQuery = computed(() => promoSearchQuery.value.trim().toLowerCase());
 
-// Promo aktif & belum kedaluwarsa (kecualikan exit_intent yang khusus modal checkout)
+// Promo aktif & belum kedaluwarsa (kecualikan exit_intent & promo legacy tunai/COD sesuai ADR-017)
 const usablePromos = computed<V2PromoRule[]>(() =>
-  allPromos.value.filter((p) => p.promoType !== 'exit_intent' && isPromoCurrentlyUsable(p)),
+  allPromos.value.filter(
+    (p) =>
+      p.promoType !== 'exit_intent' &&
+      p.targetPaymentMethod !== 'cash' &&
+      p.targetPaymentMethod !== 'cash_pickup' &&
+      isPromoCurrentlyUsable(p),
+  ),
 );
 
 const filteredPromos = computed<V2PromoRule[]>(() => {
@@ -392,6 +398,7 @@ function handleOrderCombo(product: V2CatalogProduct) {
     isPreorder: product.isPreorder,
     preorderLeadDays: product.preorderLeadDays,
     preorderNote: product.preorderNote ?? undefined,
+    poBatchId: product.poBatchId ?? null,
   };
 
   const check = cartStore.canAddItem(newItem);
@@ -530,6 +537,17 @@ function handleCheckout() {
               class="relative p-3.5 text-white overflow-hidden min-h-[96px] flex flex-col justify-between"
               :class="getBannerThemeClass(banner.theme)"
             >
+              <img
+                v-if="banner.imageUrl"
+                :src="banner.imageUrl"
+                :alt="banner.title"
+                class="absolute inset-0 w-full h-full object-cover"
+              />
+              <div
+                v-if="banner.imageUrl"
+                aria-hidden="true"
+                class="absolute inset-0 bg-black/45"
+              />
               <div
                 aria-hidden="true"
                 class="absolute -right-6 -top-8 h-24 w-24 rounded-full bg-white/[0.07] pointer-events-none"
@@ -553,7 +571,7 @@ function handleCheckout() {
             <div class="p-3 flex items-center justify-between gap-2 bg-white">
               <div class="min-w-0">
                 <p class="text-[11px] text-gray-600 line-clamp-1">
-                  {{ banner.subtitle || 'Lihat detail promo dan menu pilihan.' }}
+                  {{ banner.subtitle || banner.content || 'Lihat detail promo dan menu pilihan.' }}
                 </p>
                 <span class="text-[10px] font-extrabold text-[#0F3822]">
                   {{ banner.ctaText }}

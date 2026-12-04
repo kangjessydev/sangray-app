@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
-import { Loader2, Trash2, Upload } from 'lucide-vue-next';
+import { Image as ImageIcon, Link2, Loader2, Trash2, Upload } from 'lucide-vue-next';
 import BottomSheet from '@/components/BottomSheet.vue';
 import NumericField from '@/components/NumericField.vue';
 import PaymentMethodLogo from '@/components/payment/PaymentMethodLogo.vue';
@@ -39,7 +39,6 @@ const PAYMENT_TYPE_OPTIONS: Array<{
 }> = [
   { value: 'qr_image', label: 'QRIS / Kode QR', hint: 'Scan gambar QR lalu unggah bukti bayar' },
   { value: 'account_transfer', label: 'Transfer Bank / E-Wallet', hint: 'Nomor rekening atau nomor HP tujuan' },
-  { value: 'pay_on_fulfillment', label: 'Bayar di Tempat / Kasir', hint: 'Tunai langsung saat serah terima' },
 ];
 
 const form = reactive({
@@ -81,7 +80,30 @@ const resolvedCode = computed(() => {
   return generated.length >= 2 ? generated : '';
 });
 
+const showLogoUrlInput = ref(false);
+const showQrUrlInput = ref(false);
+const qrImageError = ref(false);
+const qrFileInputRef = ref<HTMLInputElement | null>(null);
+
+const manualLogoUrl = computed({
+  get: () => (form.logoUrl.startsWith('data:') ? '' : form.logoUrl),
+  set: (val: string) => {
+    form.logoUrl = val;
+  },
+});
+
+const manualQrImageUrl = computed({
+  get: () => (form.qrImageUrl.startsWith('data:') ? '' : form.qrImageUrl),
+  set: (val: string) => {
+    form.qrImageUrl = val;
+    qrImageError.value = false;
+  },
+});
+
 function populateForm(item: PaymentMethodItem | null) {
+  showLogoUrlInput.value = false;
+  showQrUrlInput.value = false;
+  qrImageError.value = false;
   if (!item) {
     form.code = '';
     form.name = '';
@@ -157,6 +179,15 @@ watch(
   },
 );
 
+function triggerQrUpload() {
+  qrFileInputRef.value?.click();
+}
+
+function clearQrImage() {
+  form.qrImageUrl = '';
+  qrImageError.value = false;
+}
+
 async function handleQrFileChange(event: Event) {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
@@ -174,6 +205,7 @@ async function handleQrFileChange(event: Event) {
       maxSizeKb: 450,
     });
     form.qrImageUrl = compressed.dataUrl;
+    qrImageError.value = false;
     toastStore.success(`Gambar QRIS terkompres (${compressed.sizeKb} KB).`);
   } catch (err) {
     toastStore.error(err instanceof Error ? err.message : 'Gagal memproses gambar QRIS.');
@@ -248,9 +280,20 @@ function parseNullableBigIntStr(raw: string): string | null {
 }
 
 async function handleSubmit() {
-  if (isSaving.value) return;
+  if (isSaving.value || isUploadingQr.value || isUploadingLogo.value) return;
   if (form.name.trim().length < 2) {
     toastStore.error('Nama metode pembayaran minimal 2 karakter.');
+    return;
+  }
+  if (form.archetype === 'qr_image' && !form.qrImageUrl.trim()) {
+    toastStore.error('Unggah atau isi URL gambar QRIS terlebih dahulu.');
+    return;
+  }
+  if (
+    form.archetype === 'account_transfer' &&
+    (!form.providerName.trim() || !form.accountNumber.trim() || !form.accountHolder.trim())
+  ) {
+    toastStore.error('Lengkapi nama bank/e-wallet, nomor rekening, dan atas nama.');
     return;
   }
   const allowedOrderTypes: ('delivery' | 'pickup')[] = [];
@@ -377,7 +420,7 @@ async function handleSubmit() {
           <div>
             <label class="block text-[11px] font-bold text-gray-700">Logo Metode (Opsional)</label>
             <p class="text-[10px] text-gray-500">
-              Kosongkan untuk memakai logo bawaan ({{ form.archetype === 'qr_image' ? 'QRIS' : form.archetype === 'account_transfer' ? 'Ikon Bank' : 'Ikon Tunai' }}).
+              Kosongkan untuk memakai logo bawaan ({{ form.archetype === 'qr_image' ? 'QRIS' : form.archetype === 'account_transfer' ? 'Ikon Bank' : 'Ikon Pembayaran' }}).
             </p>
           </div>
           <PaymentMethodLogo
@@ -387,35 +430,51 @@ async function handleSubmit() {
             size="md"
           />
         </div>
-        <div class="flex items-center gap-2">
-          <input
-            v-model="form.logoUrl"
-            type="text"
-            placeholder="Tempel URL logo (HTTPS) atau unggah file..."
-            class="flex-1 h-10 px-3 rounded-2xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#0F3822]"
-          />
-          <label
-            class="h-10 px-3 rounded-2xl bg-white border border-gray-200 text-xs font-bold text-[#0F3822] flex items-center gap-1.5 cursor-pointer hover:bg-gray-50 shrink-0"
-          >
-            <Loader2 v-if="isUploadingLogo" class="h-3.5 w-3.5 animate-spin" />
-            <Upload v-else class="h-3.5 w-3.5" />
-            <span>Unggah</span>
-            <input
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              class="hidden"
-              @change="handleLogoFileChange"
-            />
-          </label>
+        <div class="space-y-2">
+          <div class="flex items-center gap-2">
+            <label
+              class="h-10 px-3.5 rounded-2xl bg-white border border-gray-200 text-xs font-bold text-[#0F3822] inline-flex items-center gap-1.5 cursor-pointer hover:bg-gray-50 shrink-0 focus-within:ring-2 focus-within:ring-[#0F3822]"
+            >
+              <Loader2 v-if="isUploadingLogo" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              <Upload v-else class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{{ form.logoUrl.trim() ? 'Ganti Logo' : 'Unggah Logo' }}</span>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                class="hidden"
+                @change="handleLogoFileChange"
+              />
+            </label>
+            <button
+              v-if="form.logoUrl.trim()"
+              type="button"
+              aria-label="Hapus logo kustom"
+              class="h-10 px-3 rounded-2xl bg-white border border-rose-200 text-xs font-bold text-rose-600 inline-flex items-center gap-1.5 hover:bg-rose-50 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+              @click="form.logoUrl = ''"
+            >
+              <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Hapus</span>
+            </button>
+          </div>
+
           <button
-            v-if="form.logoUrl.trim()"
             type="button"
-            aria-label="Hapus logo kustom"
-            class="h-10 w-10 rounded-2xl bg-white border border-rose-200 text-rose-600 flex items-center justify-center hover:bg-rose-50 cursor-pointer shrink-0"
-            @click="form.logoUrl = ''"
+            @click="showLogoUrlInput = !showLogoUrlInput"
+            class="relative after:absolute after:-inset-2 text-[11px] font-bold text-[#0F3822] hover:underline inline-flex items-center gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822] rounded px-1"
           >
-            <Trash2 class="h-3.5 w-3.5" />
+            <Link2 class="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{{ showLogoUrlInput ? 'Sembunyikan input link URL' : 'Atau tempel link logo (URL)' }}</span>
           </button>
+
+          <input
+            v-if="showLogoUrlInput"
+            v-model="manualLogoUrl"
+            type="text"
+            inputmode="url"
+            placeholder="https://contoh.com/logo.webp atau /assets/..."
+            aria-label="URL logo metode pembayaran"
+            class="w-full h-11 px-3.5 rounded-2xl border border-gray-200 bg-white text-xs font-semibold text-gray-900 placeholder:text-gray-400 placeholder:font-normal focus:outline-none focus:border-[#0F3822] focus:ring-2 focus:ring-[#0F3822]/15"
+          />
         </div>
       </div>
 
@@ -429,32 +488,97 @@ async function handleSubmit() {
           <input
             v-model="form.merchantName"
             type="text"
-            class="w-full h-10 px-3.5 rounded-2xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#0F3822]"
+            class="w-full h-11 px-3.5 rounded-2xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#0F3822] focus:ring-2 focus:ring-[#0F3822]/15"
           />
         </div>
-        <div>
-          <label class="block text-[11px] font-bold text-gray-700 mb-1.5">Gambar QRIS</label>
-          <div class="flex items-center gap-2">
-            <input
-              v-model="form.qrImageUrl"
-              type="text"
-              placeholder="Tempel tautan atau unggah gambar QR"
-              class="flex-1 h-10 px-3.5 rounded-2xl border border-gray-200 bg-white text-xs focus:outline-none focus:border-[#0F3822]"
+        <div class="space-y-2">
+          <label class="block text-[11px] font-bold text-gray-700">Gambar QRIS</label>
+          <input
+            ref="qrFileInputRef"
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            class="hidden"
+            @change="handleQrFileChange"
+          />
+
+          <div
+            v-if="form.qrImageUrl && !qrImageError"
+            class="relative w-full rounded-2xl border border-gray-200 bg-white p-4 flex items-center justify-center"
+          >
+            <img
+              :src="form.qrImageUrl"
+              alt="Pratinjau QRIS"
+              width="176"
+              height="176"
+              class="h-44 w-44 object-contain"
+              @error="qrImageError = true"
             />
-            <label class="h-10 px-3.5 rounded-2xl bg-[#0F3822] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 hover:bg-[#14472C] transition-colors">
-              <Loader2 v-if="isUploadingQr" class="h-3.5 w-3.5 animate-spin" />
-              <Upload v-else class="h-3.5 w-3.5" />
-              <span>Unggah</span>
-              <input type="file" accept="image/png,image/jpeg,image/webp" class="hidden" @change="handleQrFileChange" />
-            </label>
+            <div class="absolute top-2.5 right-2.5 flex items-center gap-1.5">
+              <button
+                type="button"
+                :disabled="isUploadingQr"
+                @click="triggerQrUpload"
+                class="h-8 px-3 rounded-full bg-black/60 hover:bg-black/75 active:scale-95 text-white text-[11px] font-bold inline-flex items-center gap-1.5 backdrop-blur-xs transition-[transform,background-color] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+              >
+                <Loader2 v-if="isUploadingQr" class="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                <Upload v-else class="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Ganti Foto</span>
+              </button>
+              <button
+                type="button"
+                aria-label="Hapus gambar QRIS"
+                @click="clearQrImage"
+                class="h-8 w-8 rounded-full bg-black/60 hover:bg-rose-600 active:scale-95 text-white flex items-center justify-center backdrop-blur-xs transition-[transform,background-color] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+              >
+                <Trash2 class="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
           </div>
-          <img
-            v-if="form.qrImageUrl"
-            :src="form.qrImageUrl"
-            alt="Pratinjau QRIS"
-            width="120"
-            height="120"
-            class="mt-2.5 h-28 w-28 object-contain rounded-2xl border border-gray-200 bg-white p-1.5"
+
+          <button
+            v-else
+            type="button"
+            :disabled="isUploadingQr"
+            @click="triggerQrUpload"
+            class="w-full py-7 rounded-2xl border-2 border-dashed border-gray-200 bg-white hover:border-[#0F3822]/40 hover:bg-[#F3F7F4] active:scale-[0.99] flex flex-col items-center justify-center px-4 text-center space-y-1.5 transition-[transform,background-color,border-color] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]/40"
+          >
+            <div
+              class="w-10 h-10 rounded-2xl bg-[#F7FAF8] border border-gray-200/80 text-[#0F3822] flex items-center justify-center"
+            >
+              <Loader2 v-if="isUploadingQr" class="w-5 h-5 animate-spin" aria-hidden="true" />
+              <ImageIcon v-else class="w-5 h-5" aria-hidden="true" />
+            </div>
+            <p class="text-xs font-bold text-gray-800">
+              {{
+                isUploadingQr
+                  ? 'Mengompres ke WebP...'
+                  : qrImageError
+                    ? 'URL QRIS gagal dimuat — ketuk untuk unggah'
+                    : 'Ketuk untuk unggah gambar QRIS'
+              }}
+            </p>
+            <p class="text-[11px] text-gray-500">
+              Otomatis resize &amp; konversi WebP ringan
+            </p>
+          </button>
+
+          <button
+            type="button"
+            @click="showQrUrlInput = !showQrUrlInput"
+            class="relative after:absolute after:-inset-2 text-[11px] font-bold text-[#0F3822] hover:underline inline-flex items-center gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822] rounded px-1"
+          >
+            <Link2 class="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{{ showQrUrlInput ? 'Sembunyikan input link URL' : 'Atau tempel link gambar QRIS (URL)' }}</span>
+          </button>
+
+          <input
+            v-if="showQrUrlInput"
+            v-model="manualQrImageUrl"
+            type="text"
+            inputmode="url"
+            placeholder="https://contoh.com/qris.webp atau /assets/..."
+            aria-label="URL gambar QRIS"
+            class="w-full h-11 px-3.5 rounded-2xl border border-gray-200 bg-white text-xs font-semibold text-gray-900 placeholder:text-gray-400 placeholder:font-normal focus:outline-none focus:border-[#0F3822] focus:ring-2 focus:ring-[#0F3822]/15"
           />
         </div>
       </div>
@@ -700,7 +824,7 @@ async function handleSubmit() {
         <button
           type="submit"
           form="payment-method-form"
-          :disabled="isSaving"
+          :disabled="isSaving || isUploadingQr || isUploadingLogo"
           class="h-11 rounded-2xl bg-[#0F3822] text-white text-xs font-bold hover:bg-[#14472C] disabled:opacity-60 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-[background-color,opacity]"
         >
           <Loader2 v-if="isSaving" class="h-4 w-4 animate-spin" />

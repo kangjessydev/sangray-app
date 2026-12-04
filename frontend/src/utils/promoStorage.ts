@@ -23,6 +23,7 @@ export interface V2PromoRule {
   description: string;
   promoType: V2PromoType;
   discountType: V2DiscountType;
+  backendDiscountType?: 'percentage' | 'fixed' | 'free_delivery';
   discountValue: number;
   maxDiscountAmount: number | null;
   minSubtotal: number;
@@ -80,6 +81,7 @@ export interface EvaluateCheckoutPromosInput {
   paymentMethodCode: string;
   voucherCode?: string | null;
   exitIntentClaimed?: boolean;
+  poBatchId?: string | null;
   promos?: V2PromoRule[];
   now?: Date;
 }
@@ -263,7 +265,7 @@ export const DEFAULT_V2_HOME_BANNERS: V2HomeBanner[] = [
     title: 'Jadwalkan Pesananmu',
     subtitle: 'Pesan lebih awal untuk jam santai atau acara.',
     ctaText: 'Atur Jadwal',
-    targetPath: '/preorder',
+    targetPath: '/menu',
     theme: 'sage',
     isActive: true,
     sortOrder: 3,
@@ -424,6 +426,7 @@ function normalizePromoRule(raw: unknown, index = 0): V2PromoRule | null {
     description: typeof raw.description === 'string' ? raw.description.trim() : '',
     promoType,
     discountType,
+    ...(raw.backendDiscountType === 'free_delivery' ? { backendDiscountType: 'free_delivery' as const } : {}),
     discountValue,
     maxDiscountAmount,
     minSubtotal: normalizeNumber(raw.minSubtotal, 0, 0),
@@ -1186,6 +1189,7 @@ function mapApiPromoToV2Rule(raw: unknown, index = 0): V2PromoRule | null {
       title: raw.title ?? raw.name,
       minSubtotal: raw.minSubtotal ?? raw.minimumSubtotal ?? 0,
       discountType: isFreeDelivery ? 'fixed' : raw.discountType,
+      backendDiscountType: isFreeDelivery ? 'free_delivery' : undefined,
       discountValue: isFreeDelivery
         ? (raw.maximumDeliverySubsidy ?? raw.discountValue ?? 100000)
         : raw.discountValue,
@@ -1284,11 +1288,23 @@ export function buildAdminPromoPatchPayload(input: Partial<V2PromoInput>): Recor
     payload.promoType = promoType;
     payload.isAutoApply = promoType === 'payment_method' || promoType === 'delivery';
   }
+  const preserveFreeDelivery =
+    input.backendDiscountType === 'free_delivery' &&
+    (input.discountType === undefined || normalizeDiscountType(input.discountType) === 'fixed');
+
   if (input.discountType !== undefined) {
-    payload.discountType = normalizeDiscountType(input.discountType);
+    payload.discountType = preserveFreeDelivery
+      ? 'free_delivery'
+      : normalizeDiscountType(input.discountType);
   }
   if (input.discountValue !== undefined) {
-    payload.discountValue = Math.max(0, Math.round(Number(input.discountValue) || 0));
+    const cleanVal = Math.max(0, Math.round(Number(input.discountValue) || 0));
+    if (preserveFreeDelivery) {
+      payload.maximumDeliverySubsidy = cleanVal;
+      payload.discountValue = 0;
+    } else {
+      payload.discountValue = cleanVal;
+    }
   }
   if (input.minSubtotal !== undefined) {
     payload.minimumSubtotal = Math.max(0, Math.round(Number(input.minSubtotal) || 0));
@@ -1416,11 +1432,22 @@ export async function updateAdminPromoApi(
   return mapped;
 }
 
-export async function deleteAdminPromoApi(id: string): Promise<void> {
-  await request<unknown>(`/admin/promotions/${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-  });
+export async function deleteAdminPromoApi(
+  id: string,
+): Promise<{ deleted: boolean; archived: boolean }> {
+  const res = await request<{ deleted?: boolean; archived?: boolean }>(
+    `/admin/promotions/${encodeURIComponent(id)}`,
+    {
+      method: 'DELETE',
+    },
+  );
   notifyV2PromosUpdated();
+  const archived = Boolean(res && typeof res === 'object' && res.archived === true);
+  const deleted =
+    res && typeof res === 'object' && typeof res.deleted === 'boolean'
+      ? res.deleted
+      : !archived;
+  return { deleted, archived };
 }
 
 // --- Admin Banner CRUD (PostgreSQL) ---
@@ -1557,11 +1584,13 @@ export async function evaluateCheckoutPromosViaApi(
     paymentMethodCode: input.paymentMethodCode,
     voucherCode: input.voucherCode?.trim() ? input.voucherCode.trim().toUpperCase() : null,
     exitIntentClaimed: Boolean(input.exitIntentClaimed),
+    poBatchId: input.poBatchId ?? null,
   };
 
   const res = await request<EvaluatePromotionsApiResponse>('/promotions/evaluate', {
     method: 'POST',
     body: JSON.stringify(payload),
+    skipAuthRedirect: true,
   });
 
   if (!res || typeof res !== 'object') {

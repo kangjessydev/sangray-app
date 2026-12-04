@@ -10,7 +10,7 @@ import { AnalyticsService } from './analytics.service';
 
 @Controller('admin/analytics')
 @UseGuards(AdminAuthGuard, RolesGuard)
-@Roles('owner', 'manager', 'staff')
+@Roles('owner')
 export class AdminAnalyticsController {
   constructor(private readonly analyticsService: AnalyticsService) {}
 

@@ -93,7 +93,9 @@ interface ApiProductRow {
   isPreorder?: boolean | null;
   preorderLeadDays?: number | null;
   preorderNote?: string | null;
+  isBestSeller?: boolean | null;
   sortOrder?: number | null;
+  category?: { id: string; name: string; slug: string } | null;
   variants?: ApiVariantRow[];
   addonGroups?: ApiAddonGroupRow[];
   createdAt?: string | null;
@@ -238,6 +240,11 @@ export function mapApiAddonGroup(row: ApiAddonGroupRow): V2ProductAddonGroup {
 }
 
 export function mapApiProduct(row: ApiProductRow): V2CatalogProduct {
+  const badgeLower = (row.badge ?? '').trim().toLowerCase();
+  const isBestSeller =
+    typeof row.isBestSeller === 'boolean'
+      ? row.isBestSeller
+      : badgeLower.includes('best seller') || badgeLower.includes('terlaris');
   const price = Math.max(0, parseMoneyToNumber(row.price, 0));
   const originalPrice = parseNullableMoneyToNumber(row.originalPrice);
 
@@ -256,6 +263,7 @@ export function mapApiProduct(row: ApiProductRow): V2CatalogProduct {
     isPreorder: Boolean(row.isPreorder),
     preorderLeadDays: Math.max(1, Number(row.preorderLeadDays ?? 1)),
     preorderNote: row.preorderNote ?? null,
+    isBestSeller,
     sortOrder: Number(row.sortOrder ?? 0),
     badge: row.badge ?? null,
     tag: row.tag ?? null,
@@ -323,9 +331,17 @@ export async function fetchPublicCatalog(params?: {
   return { categories, products };
 }
 
-export async function fetchPublicProductBySlug(slug: string): Promise<V2CatalogProduct> {
+export type PublicProductDetailResult = V2CatalogProduct & {
+  category?: { id: string; name: string; slug: string } | null;
+};
+
+export async function fetchPublicProductBySlug(slug: string): Promise<PublicProductDetailResult> {
   const row = await request<ApiProductRow>(`/catalog/${encodeURIComponent(slug)}`);
-  return mapApiProduct(row);
+  const mapped = mapApiProduct(row);
+  if (row.category !== undefined) {
+    return { ...mapped, category: row.category };
+  }
+  return mapped;
 }
 
 // ============================================================================
@@ -404,6 +420,13 @@ export async function deleteAdminCategory(id: string): Promise<{ deleted: boolea
 // ============================================================================
 // ADMIN PRODUCT, VARIANT, & ADDON API
 // ============================================================================
+
+export async function fetchAdminProductCount(): Promise<number> {
+  const res = await request<ApiPaginatedProductsResponse>(
+    `/admin/catalog/products?${buildCatalogQueryString(1, 1, { includeInactive: true })}`,
+  );
+  return Math.max(0, Number(res.meta?.total ?? res.items?.length ?? 0));
+}
 
 export async function fetchAdminProducts(params?: CatalogQueryParams): Promise<V2CatalogProduct[]> {
   const limit = 100;

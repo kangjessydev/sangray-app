@@ -67,6 +67,7 @@ export interface ServerDeliveryQuote {
   deliveryType: string;
   shippingMethodId?: string | null;
   fulfillmentKind?: 'pickup' | 'internal_courier' | 'external_courier' | null;
+  pricingMode?: 'free' | 'flat' | 'distance_base_per_km' | 'tiered_zones' | null;
   straightLineDistanceM: number;
   estimatedRoadDistanceM: number;
   deliveryFee: bigint;
@@ -385,7 +386,9 @@ export function useCheckoutDeliveryAndSlots() {
 
   async function fetchDeliverySlotsFromApi() {
     try {
-      const res = await request<ServerDeliverySlotsResponse>('/operations/delivery-slots');
+      const res = await request<ServerDeliverySlotsResponse>('/operations/delivery-slots', {
+        skipAuthRedirect: true,
+      });
       if (res && typeof res === 'object') {
         serverDeliverySlots.value = res;
         const days = Array.isArray(res.days) ? res.days : [];
@@ -497,9 +500,11 @@ export function useCheckoutDeliveryAndSlots() {
       if (timingMode.value === 'scheduled' && selectedServerSlot.value?.startTime) {
         payload.scheduledSlotStart = selectedServerSlot.value.startTime;
       }
-      const res = await request<Record<string, unknown>>('/pricing/delivery-quote', {
+      type DeliveryQuoteRawResponse = Record<string, unknown>;
+      const res = await request<DeliveryQuoteRawResponse>('/pricing/delivery-quote', {
         method: 'POST',
         body: JSON.stringify(payload),
+        skipAuthRedirect: true,
       });
       if (reqId !== quoteSeq) return;
       if (res && typeof res === 'object') {
@@ -556,6 +561,19 @@ export function useCheckoutDeliveryAndSlots() {
           shippingMethodId: typeof (res as Record<string, unknown>).shippingMethodId === 'string'
             ? String((res as Record<string, unknown>).shippingMethodId)
             : null,
+          fulfillmentKind:
+            res.fulfillmentKind === 'pickup' ||
+            res.fulfillmentKind === 'internal_courier' ||
+            res.fulfillmentKind === 'external_courier'
+              ? res.fulfillmentKind
+              : null,
+          pricingMode:
+            res.pricingMode === 'free' ||
+            res.pricingMode === 'flat' ||
+            res.pricingMode === 'distance_base_per_km' ||
+            res.pricingMode === 'tiered_zones'
+              ? res.pricingMode
+              : null,
           straightLineDistanceM: Number(res.straightLineDistanceM ?? 0),
           estimatedRoadDistanceM: Number(res.estimatedRoadDistanceM ?? 0),
           deliveryFee: parseBigIntSafe(res.deliveryFee, 0n),
@@ -709,14 +727,32 @@ export function useCheckoutDeliveryAndSlots() {
   });
 
   const cafeCourierDisplayFee = computed<bigint>(() => {
-    if (serverDeliveryQuote.value?.deliveryType === 'cafe_courier') {
+    const internalFromQuote = serverDeliveryQuote.value?.availableMethods?.find(
+      (m) => m.fulfillmentKind === 'internal_courier' && m.available,
+    );
+    if (internalFromQuote) {
+      return internalFromQuote.deliveryFee;
+    }
+    if (
+      serverDeliveryQuote.value?.fulfillmentKind === 'internal_courier' ||
+      serverDeliveryQuote.value?.deliveryType === 'cafe_courier'
+    ) {
       return serverDeliveryQuote.value.deliveryFee;
     }
     return BigInt(deliveryOps.value.cafeCourierFee);
   });
 
   const gosendDisplayFee = computed<bigint>(() => {
-    if (serverDeliveryQuote.value?.deliveryType === 'gosend_estimate') {
+    const externalFromQuote = serverDeliveryQuote.value?.availableMethods?.find(
+      (m) => m.fulfillmentKind === 'external_courier' && m.available,
+    );
+    if (externalFromQuote) {
+      return externalFromQuote.deliveryFee;
+    }
+    if (
+      serverDeliveryQuote.value?.fulfillmentKind === 'external_courier' ||
+      serverDeliveryQuote.value?.deliveryType === 'gosend_estimate'
+    ) {
       return serverDeliveryQuote.value.deliveryFee;
     }
     return BigInt(activeGoSendPricing.value.fee);

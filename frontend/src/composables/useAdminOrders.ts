@@ -9,10 +9,18 @@ import {
   syncOrderPatchToCustomerStorage,
 } from '@/utils/adminOrderHelpers';
 import {
+  isAdminStreamConnected,
+  stopAdminOrderStream,
+  subscribeAdminOrderStream,
+} from '@/composables/useAdminOrderStream';
+import {
+  stopCashierRinging,
+  suppressCashierAlertForOrder,
+} from '@/composables/useAdminCashierAlert';
+import {
   fetchOperationalSettingsFromApi,
   loadNotificationSettings,
   loadStoreOperations,
-  playNotificationBeep,
   type StoreDaySchedule,
 } from '@/utils/operationalStorage';
 
@@ -113,6 +121,7 @@ export function useAdminOrders() {
   const fetchError = ref<string | null>(null);
   const isMutating = ref(false);
   const mutatingOrderId = ref<string | null>(null);
+  let mutationEpoch = 0;
 
   const activeTab = ref<'active' | 'history'>('active');
   const statusFilter = ref<string>('all');
@@ -124,6 +133,8 @@ export function useAdminOrders() {
   const knownOrderIds = new Set<string>();
   let hasSeededKnownOrders = false;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let streamDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let unsubscribeAdminStream: (() => void) | null = null;
   let fetchOrdersController: AbortController | null = null;
   let paymentDetailController: AbortController | null = null;
   let pollingStoppedDueToAuth = false;
@@ -134,11 +145,21 @@ export function useAdminOrders() {
       clearInterval(pollTimer);
       pollTimer = null;
     }
+    if (streamDebounceTimer !== null) {
+      clearTimeout(streamDebounceTimer);
+      streamDebounceTimer = null;
+    }
+    unsubscribeAdminStream?.();
+    unsubscribeAdminStream = null;
+    if (pollingStoppedDueToAuth) {
+      stopAdminOrderStream();
+    }
     fetchOrdersController?.abort();
     fetchOrdersController = null;
   }
 
   function replaceOrderInList(updatedRaw: any) {
+    mutationEpoch += 1;
     const updated = normalizeAdminOrder(updatedRaw);
     const idx = orders.value.findIndex((o) => String(o.id) === String(updated.id));
     if (idx >= 0) {
@@ -177,9 +198,6 @@ export function useAdminOrders() {
     }
 
     const notifSettings = loadNotificationSettings();
-    if (notifSettings.adminSoundEnabled) {
-      playNotificationBeep();
-    }
 
     const first = incomingOrders[0];
     const summaryText =
@@ -208,7 +226,7 @@ export function useAdminOrders() {
 
   async function fetchOrders(options: { silent?: boolean } = {}) {
     const isSilent = Boolean(options.silent);
-    if (isSilent && (isFetchingOrders.value || pollingStoppedDueToAuth)) return;
+    if (isSilent && (isFetchingOrders.value || isMutating.value || pollingStoppedDueToAuth)) return;
 
     if (!isSilent) {
       pollingStoppedDueToAuth = false;
@@ -220,12 +238,18 @@ export function useAdminOrders() {
     const controller = new AbortController();
     fetchOrdersController = controller;
     isFetchingOrders.value = true;
+    const requestEpoch = mutationEpoch;
 
     try {
       const rows = await request<any[]>('/admin/orders', {
         signal: controller.signal,
       });
-      if (controller.signal.aborted) return;
+      if (
+        controller.signal.aborted ||
+        (isSilent && (isMutating.value || requestEpoch !== mutationEpoch))
+      ) {
+        return;
+      }
       const normalized = Array.isArray(rows) ? rows.map(normalizeAdminOrder) : [];
 
       if (!hasSeededKnownOrders) {
@@ -418,11 +442,25 @@ export function useAdminOrders() {
     void syncStoreOperations();
     void fetchOrders();
 
+    unsubscribeAdminStream = subscribeAdminOrderStream(() => {
+      if (pollingStoppedDueToAuth) return;
+      if (streamDebounceTimer !== null) {
+        clearTimeout(streamDebounceTimer);
+      }
+      streamDebounceTimer = setTimeout(() => {
+        streamDebounceTimer = null;
+        if (!pollingStoppedDueToAuth) {
+          void fetchOrders({ silent: true });
+        }
+      }, 250);
+    });
+
     pollTimer = setInterval(() => {
       if (pollingStoppedDueToAuth) {
         stopPolling();
         return;
       }
+      if (isAdminStreamConnected.value) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       void fetchOrders({ silent: true });
     }, POLL_INTERVAL_MS);
@@ -504,6 +542,8 @@ export function useAdminOrders() {
     const order = selectedOrderForPayment.value;
     if (!order || isMutating.value) return;
 
+    suppressCashierAlertForOrder(order.orderNumber);
+    stopCashierRinging();
     isMutating.value = true;
     mutatingOrderId.value = String(order.id);
     try {

@@ -17,11 +17,7 @@ import {
 } from '../../database/schema';
 import { DeliveryOperationsSettingsDto } from '../operations/operations.dto';
 import { getLocalJakartaTime } from '../operations/operations.module';
-import {
-  CreateDeliveryZoneDto,
-  CreatePricingRuleDto,
-  DeliveryQuoteDto,
-} from './pricing.dto';
+import { DeliveryQuoteDto } from './pricing.dto';
 import { isTimeInOperatingRange, normalizeDeliverySettings } from './pricing.helper';
 import {
   calculateStructuredFee,
@@ -53,7 +49,8 @@ export function calculateHaversineDistance(
     Math.sin(dLat / 2) * Math.sin(dLat / 2) +
     Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
 
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  const clampedA = Math.min(1, Math.max(0, a));
+  const c = 2 * Math.atan2(Math.sqrt(clampedA), Math.sqrt(1 - clampedA));
   return Math.round(R * c);
 }
 
@@ -105,21 +102,91 @@ export class PricingService implements OnModuleInit {
       .orderBy(asc(shippingMethods.sortOrder), asc(shippingMethods.createdAt));
 
     const internalCourierMethod = allMethods.find(
-      (m) => m.fulfillmentKind === 'internal_courier',
+      (m) => m.isActive && m.fulfillmentKind === 'internal_courier',
     );
     const externalCourierMethod = allMethods.find(
-      (m) => m.fulfillmentKind === 'external_courier',
+      (m) => m.isActive && m.fulfillmentKind === 'external_courier',
     );
     const courierMaxDistanceM = internalCourierMethod?.maxDistanceM ?? 3000;
     const gosendMaxDistanceM = externalCourierMethod?.maxDistanceM ?? 15000;
 
+    const evaluationTime =
+      dto.scheduledSlotStart && !Number.isNaN(Date.parse(dto.scheduledSlotStart))
+        ? new Date(dto.scheduledSlotStart)
+        : now;
+    const { timeStr } = getLocalJakartaTime(evaluationTime);
+    const currentTimeHHmm = timeStr.slice(0, 5);
+
     if (dto.orderType === 'pickup') {
-      const pickupMethod = allMethods.find(
+      const activePickups = allMethods.filter(
         (m) => m.fulfillmentKind === 'pickup' && m.isActive,
       );
-      if (!pickupMethod) {
-        throw new BadRequestException('Layanan Ambil Sendiri (Pickup) sedang tidak aktif');
+
+      let pickupMethod: (typeof activePickups)[number] | undefined;
+      let pickupUnavailableReason: string | undefined;
+
+      if (dto.preferredDeliveryType) {
+        const matched = activePickups.find((m) => m.code === dto.preferredDeliveryType);
+        if (matched) {
+          pickupMethod = matched;
+        } else if (strict) {
+          throw new BadRequestException(
+            `Metode pickup '${dto.preferredDeliveryType}' tidak ditemukan atau sedang tidak aktif`,
+          );
+        } else {
+          pickupMethod = activePickups[0];
+        }
+      } else {
+        pickupMethod = activePickups[0];
       }
+
+      if (!pickupMethod) {
+        pickupUnavailableReason = 'Layanan Ambil Sendiri (Pickup) sedang tidak aktif';
+      } else {
+        const opHours = (pickupMethod.operatingHours ?? {}) as {
+          startTime?: string;
+          endTime?: string;
+          prepMinutes?: number;
+        };
+        const hasOperatingWindow = Boolean(opHours.startTime && opHours.endTime);
+        if (
+          hasOperatingWindow &&
+          !isTimeInOperatingRange(currentTimeHHmm, opHours.startTime!, opHours.endTime!)
+        ) {
+          pickupUnavailableReason = `${pickupMethod.name} hanya melayani pukul ${opHours.startTime} - ${opHours.endTime} WIB`;
+          pickupMethod = undefined;
+        }
+      }
+
+      if (!pickupMethod) {
+        const reason = pickupUnavailableReason ?? 'Layanan Ambil Sendiri (Pickup) sedang tidak aktif';
+        if (strict) {
+          throw new BadRequestException(reason);
+        }
+        return {
+          orderType: 'pickup',
+          hasAvailableDelivery: false,
+          deliveryType: '',
+          shippingMethodId: null,
+          fulfillmentKind: 'pickup' as FulfillmentKind,
+          pricingMode: null,
+          straightLineDistanceM: 0,
+          estimatedRoadDistanceM: 0,
+          deliveryFee: 0n,
+          estimatedDurationMinutes: 0,
+          cafeLocation: {
+            ...CAFE_LOCATION,
+            ownDeliveryRadiusM: courierMaxDistanceM,
+          },
+          pricingRuleSnapshot: null,
+          queueInfo: {
+            activeCourierDeliveries: 0,
+            queueBufferMinutes: 0,
+            note: reason,
+          },
+        };
+      }
+
       const opHours = (pickupMethod.operatingHours ?? {}) as { prepMinutes?: number };
       const pickupPrepMinutes =
         typeof opHours.prepMinutes === 'number' && opHours.prepMinutes > 0
@@ -167,13 +234,6 @@ export class PricingService implements OnModuleInit {
       dto.longitude,
     );
 
-    const evaluationTime =
-      dto.scheduledSlotStart && !Number.isNaN(Date.parse(dto.scheduledSlotStart))
-        ? new Date(dto.scheduledSlotStart)
-        : now;
-    const { timeStr } = getLocalJakartaTime(evaluationTime);
-    const currentTimeHHmm = timeStr.slice(0, 5);
-
     const deliveryMethods = allMethods.filter((m) => m.fulfillmentKind !== 'pickup');
 
     if (deliveryMethods.length === 0) {
@@ -217,6 +277,8 @@ export class PricingService implements OnModuleInit {
       };
     }
 
+    const deliveryOps = await this.getDeliveryOperationsSettings();
+
     const evaluatedMethods = deliveryMethods.map((method) => {
       const opHours = (method.operatingHours ?? {}) as {
         startTime?: string;
@@ -253,6 +315,11 @@ export class PricingService implements OnModuleInit {
       if (!method.isActive) {
         available = false;
         reason = `${method.name} sedang nonaktif sementara`;
+      } else if (method.fulfillmentKind === 'internal_courier' && !deliveryOps.isCafeCourierOnline) {
+        available = false;
+        reason =
+          deliveryOps.cafeCourierOfflineReason?.trim() ||
+          `${method.name} sedang offline sementara`;
       } else if (!isWithinHours) {
         available = false;
         reason = `${method.name} hanya melayani pukul ${opHours.startTime} - ${opHours.endTime} WIB`;
@@ -310,7 +377,9 @@ export class PricingService implements OnModuleInit {
           }
           chosen = preferred;
         } else {
-          chosen = pickCheapestAvailable(evaluatedMethods);
+          throw new BadRequestException(
+            `Metode pengiriman '${dto.preferredDeliveryType}' tidak ditemukan atau tidak valid untuk pesan antar.`,
+          );
         }
       } else {
         chosen = pickCheapestAvailable(evaluatedMethods);
@@ -389,25 +458,21 @@ export class PricingService implements OnModuleInit {
       .map((m) => m.code);
     const courierCodeFilter = internalCodes.length > 0 ? internalCodes : ['cafe_courier'];
 
-    const [{ onRoadCount }] = await this.db
-      .select({ onRoadCount: sql<number>`count(*)::int` })
+    const [queueCounts] = await this.db
+      .select({
+        onRoadCount: sql<number>`count(*) FILTER (WHERE ${deliveries.status} IN ('picked_up', 'delivering'))::int`,
+        inCafeBatchCount: sql<number>`count(*) FILTER (WHERE ${deliveries.status} IN ('assigned', 'ready_for_pickup'))::int`,
+      })
       .from(deliveries)
       .where(
         and(
           inArray(deliveries.deliveryType, courierCodeFilter),
-          inArray(deliveries.status, ['picked_up', 'delivering']),
+          inArray(deliveries.status, ['picked_up', 'delivering', 'assigned', 'ready_for_pickup']),
         ),
       );
 
-    const [{ inCafeBatchCount }] = await this.db
-      .select({ inCafeBatchCount: sql<number>`count(*)::int` })
-      .from(deliveries)
-      .where(
-        and(
-          inArray(deliveries.deliveryType, courierCodeFilter),
-          inArray(deliveries.status, ['assigned', 'ready_for_pickup']),
-        ),
-      );
+    const onRoadCount = queueCounts?.onRoadCount ?? 0;
+    const inCafeBatchCount = queueCounts?.inCafeBatchCount ?? 0;
 
     const prepBufferMinutes = 15;
     const travelTimeMinutes = Math.max(5, Math.round(estimatedRoadDistanceM / 400));
@@ -418,10 +483,10 @@ export class PricingService implements OnModuleInit {
     if (isOwnCourier) {
       if (onRoadCount > 0) {
         queueBufferMinutes = onRoadCount * 20;
-        queueNote = `Owner/kurir kafe sedang mengantar ${onRoadCount} pesanan di jalan (perlu kembali ke kafe +${queueBufferMinutes} mnt).`;
+        queueNote = `Kurir kafe sedang dalam pengantaran (estimasi antrean +${queueBufferMinutes} mnt).`;
       } else if (inCafeBatchCount > 0) {
         queueBufferMinutes = inCafeBatchCount * 5;
-        queueNote = `Pesanan akan dikirim bersamaan dengan ${inCafeBatchCount} pesanan lain yang sedang disiapkan (+${queueBufferMinutes} mnt variasi rute).`;
+        queueNote = `Pesanan masuk antrean batch pengantaran (+${queueBufferMinutes} mnt variasi rute).`;
       }
     } else {
       queueBufferMinutes = 10;
@@ -482,23 +547,7 @@ export class PricingService implements OnModuleInit {
     return this.db.select().from(deliveryPricingRules).orderBy(desc(deliveryPricingRules.createdAt));
   }
 
-  async createPricingRule(dto: CreatePricingRuleDto) {
-    const [rule] = await this.db
-      .insert(deliveryPricingRules)
-      .values({
-        ...dto,
-        distanceMultiplier: dto.distanceMultiplier.toFixed(3),
-      })
-      .returning();
-    return rule;
-  }
-
   listDeliveryZones() {
     return this.db.select().from(deliveryZones).orderBy(deliveryZones.minDistanceM);
-  }
-
-  async createDeliveryZone(dto: CreateDeliveryZoneDto) {
-    const [zone] = await this.db.insert(deliveryZones).values(dto).returning();
-    return zone;
   }
 }

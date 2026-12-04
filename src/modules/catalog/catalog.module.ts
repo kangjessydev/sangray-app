@@ -6,6 +6,7 @@ import {
   Get,
   HttpException,
   Injectable,
+  Logger,
   Module,
   NotFoundException,
   Param,
@@ -15,8 +16,16 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { mapPostgresError, ZodValidationPipe } from '../../common/http.common';
-import { AdminAuthGuard, AuthModule, Roles, RolesGuard } from '../auth/auth.module';
+import {
+  AdminAuthGuard,
+  AdminProfile,
+  AuthModule,
+  ExecutionContextUser,
+  Roles,
+  RolesGuard,
+} from '../auth/auth.module';
 import {
   AtomicUpdateProductDto,
   atomicUpdateProductSchema,
@@ -48,8 +57,6 @@ import {
   UpdateVariantDto,
   updateVariantSchema,
   uuidParamSchema,
-  validateOriginalPriceRule,
-  validateVariantEffectivePrice,
 } from './catalog.dto';
 import { CatalogRepository, resolveVisibleVariantIds } from './catalog.repository';
 
@@ -128,8 +135,7 @@ export class CatalogService {
       if (!cat) throw new BadRequestException(`Kategori '${dto.categoryId}' tidak ditemukan`);
     }
     if (dto.poBatchId) {
-      const batch = await this.repo.findPoBatchById(dto.poBatchId);
-      if (!batch) throw new BadRequestException(`Batch pre-order '${dto.poBatchId}' tidak ditemukan`);
+      await this.assertActivePoBatch(dto.poBatchId);
     }
     try {
       return await this.repo.createProductWithRelations(dto);
@@ -138,34 +144,28 @@ export class CatalogService {
     }
   }
 
-  async updateProduct(id: string, dto: UpdateProductDto) {
-    const existing = await this.repo.findProductById(id);
-    if (!existing) throw new NotFoundException(`Produk '${id}' tidak ditemukan`);
+  private async assertActivePoBatch(poBatchId: string): Promise<void> {
+    const batch = await this.repo.findPoBatchById(poBatchId);
+    if (!batch) {
+      throw new BadRequestException(`Batch pre-order '${poBatchId}' tidak ditemukan`);
+    }
+    if (!batch.isActive) {
+      throw new BadRequestException(`Batch pre-order '${batch.name}' tidak aktif`);
+    }
+    if (batch.orderClosesAt instanceof Date && batch.orderClosesAt.getTime() <= Date.now()) {
+      throw new BadRequestException(
+        `Periode pemesanan batch pre-order '${batch.name}' sudah ditutup`,
+      );
+    }
+  }
 
+  async updateProduct(id: string, dto: UpdateProductDto) {
     if (dto.categoryId) {
       const cat = await this.repo.findCategoryById(dto.categoryId);
       if (!cat) throw new BadRequestException(`Kategori '${dto.categoryId}' tidak ditemukan`);
     }
     if (dto.poBatchId) {
-      const batch = await this.repo.findPoBatchById(dto.poBatchId);
-      if (!batch) throw new BadRequestException(`Batch pre-order '${dto.poBatchId}' tidak ditemukan`);
-    }
-
-    const nextPrice = dto.price ?? existing.price;
-    const nextOriginalPrice =
-      dto.originalPrice !== undefined ? dto.originalPrice : existing.originalPrice;
-    const origErr = validateOriginalPriceRule(nextPrice, nextOriginalPrice);
-    if (origErr) {
-      throw new BadRequestException(origErr);
-    }
-
-    if (dto.price !== undefined && existing.variants.length > 0) {
-      for (const v of existing.variants) {
-        const varErr = validateVariantEffectivePrice(dto.price, v.name, v.priceAdjustment);
-        if (varErr) {
-          throw new BadRequestException(varErr);
-        }
-      }
+      await this.assertActivePoBatch(dto.poBatchId);
     }
 
     try {
@@ -183,8 +183,7 @@ export class CatalogService {
       if (!cat) throw new BadRequestException(`Kategori '${dto.categoryId}' tidak ditemukan`);
     }
     if (dto.poBatchId) {
-      const batch = await this.repo.findPoBatchById(dto.poBatchId);
-      if (!batch) throw new BadRequestException(`Batch pre-order '${dto.poBatchId}' tidak ditemukan`);
+      await this.assertActivePoBatch(dto.poBatchId);
     }
 
     try {
@@ -225,11 +224,6 @@ export class CatalogService {
   }
 
   async createVariant(productId: string, dto: CreateVariantDto) {
-    const product = await this.getAdminProductById(productId);
-    const priceErr = validateVariantEffectivePrice(product.price, dto.name, dto.priceAdjustment);
-    if (priceErr) {
-      throw new BadRequestException(priceErr);
-    }
     try {
       return await this.repo.createVariant(productId, dto);
     } catch (err) {
@@ -238,22 +232,6 @@ export class CatalogService {
   }
 
   async updateVariant(id: string, dto: UpdateVariantDto) {
-    const existing = await this.repo.findVariantById(id);
-    if (!existing) throw new NotFoundException(`Varian '${id}' tidak ditemukan`);
-
-    if (dto.priceAdjustment !== undefined) {
-      const product = await this.repo.findProductRawById(existing.productId);
-      if (!product) throw new NotFoundException(`Produk '${existing.productId}' tidak ditemukan`);
-      const priceErr = validateVariantEffectivePrice(
-        product.price,
-        dto.name ?? existing.name,
-        dto.priceAdjustment,
-      );
-      if (priceErr) {
-        throw new BadRequestException(priceErr);
-      }
-    }
-
     try {
       const updated = await this.repo.updateVariant(id, dto);
       if (!updated) throw new NotFoundException(`Varian '${id}' tidak ditemukan`);
@@ -303,49 +281,10 @@ export class CatalogService {
   }
 
   async updateAddonGroup(id: string, dto: UpdateAddonGroupDto) {
-    const existing = await this.repo.findAddonGroupById(id);
-    if (!existing) throw new NotFoundException(`Grup addon '${id}' tidak ditemukan`);
-
-    const nextMin = dto.minSelections ?? existing.minSelections;
-    const nextMax = dto.maxSelections ?? existing.maxSelections;
-    const nextDisplayType = dto.displayType ?? existing.displayType;
-
-    if (nextMax < nextMin) {
-      throw new BadRequestException('maxSelections harus >= minSelections');
-    }
-    if ((nextDisplayType === 'radio' || nextDisplayType === 'tab') && nextMax > 1) {
-      throw new BadRequestException(
-        `Grup addon dengan tampilan '${nextDisplayType}' hanya boleh memiliki maxSelections = 1`,
-      );
-    }
-    if (nextMin > 0) {
-      const optionCount = await this.repo.countAddonOptionsByGroupId(id);
-      if (optionCount < nextMin) {
-        throw new BadRequestException(
-          `Grup addon '${existing.name}' hanya memiliki ${optionCount} opsi, tidak cukup untuk minSelections = ${nextMin}`,
-        );
-      }
-    }
-
-    let nextDto: UpdateAddonGroupDto = dto;
-    if (dto.visibleVariantIds !== undefined) {
-      const variants = await this.repo.listVariantsByProductId(existing.productId);
-      const variantLookup = new Map<string, string>();
-      for (const v of variants) {
-        variantLookup.set(v.id, v.id);
-        variantLookup.set(v.name.trim().toLowerCase(), v.id);
-      }
-      const resolvedVisibleIds = resolveVisibleVariantIds(
-        dto.visibleVariantIds,
-        variantLookup,
-        dto.name ?? existing.name,
-      );
-      nextDto = { ...dto, visibleVariantIds: resolvedVisibleIds };
-    }
-
     try {
-      const updated = await this.repo.updateAddonGroup(id, nextDto);
-      return updated!;
+      const updated = await this.repo.updateAddonGroup(id, dto);
+      if (!updated) throw new NotFoundException(`Grup addon '${id}' tidak ditemukan`);
+      return updated;
     } catch (err) {
       rethrowMappedDbError(err);
     }
@@ -393,6 +332,7 @@ export class CatalogService {
 }
 
 @Controller('catalog')
+@Throttle({ default: { ttl: 60000, limit: 60 } })
 export class PublicCatalogController {
   constructor(private readonly service: CatalogService) {}
 
@@ -409,9 +349,22 @@ export class PublicCatalogController {
 
 @Controller('admin/catalog')
 @UseGuards(AdminAuthGuard, RolesGuard)
-@Roles('owner', 'manager', 'staff')
+@Roles('owner')
 export class AdminCatalogController {
+  private readonly logger = new Logger(AdminCatalogController.name);
+
   constructor(private readonly service: CatalogService) {}
+
+  private logAudit(action: string, target: string, actor?: AdminProfile) {
+    const resolved =
+      actor && typeof actor === 'object' && 'adminUser' in actor
+        ? ((actor as unknown as { adminUser?: AdminProfile; user?: AdminProfile }).adminUser ??
+          (actor as unknown as { user?: AdminProfile }).user)
+        : actor;
+    this.logger.log(
+      `[AUDIT] catalog_${action} target=${target} adminUserId=${resolved?.id ?? 'unknown'} role=${resolved?.role ?? 'unknown'}`,
+    );
+  }
 
   @Get('categories')
   listCategories() {
@@ -419,21 +372,34 @@ export class AdminCatalogController {
   }
 
   @Post('categories')
-  createCategory(@Body(new ZodValidationPipe(createCategorySchema)) dto: CreateCategoryDto) {
-    return this.service.createCategory(dto);
+  async createCategory(
+    @Body(new ZodValidationPipe(createCategorySchema)) dto: CreateCategoryDto,
+    @ExecutionContextUser() actor?: AdminProfile,
+  ) {
+    const res = await this.service.createCategory(dto);
+    this.logAudit('create_category', res.id, actor);
+    return res;
   }
 
   @Patch('categories/:id')
-  updateCategory(
+  async updateCategory(
     @Param(new ZodValidationPipe(uuidParamSchema)) params: { id: string },
     @Body(new ZodValidationPipe(updateCategorySchema)) dto: UpdateCategoryDto,
+    @ExecutionContextUser() actor?: AdminProfile,
   ) {
-    return this.service.updateCategory(params.id, dto);
+    const res = await this.service.updateCategory(params.id, dto);
+    this.logAudit('update_category', params.id, actor);
+    return res;
   }
 
   @Delete('categories/:id')
-  deleteCategory(@Param(new ZodValidationPipe(uuidParamSchema)) params: { id: string }) {
-    return this.service.deleteCategory(params.id);
+  async deleteCategory(
+    @Param(new ZodValidationPipe(uuidParamSchema)) params: { id: string },
+    @ExecutionContextUser() actor?: AdminProfile,
+  ) {
+    const res = await this.service.deleteCategory(params.id);
+    this.logAudit('delete_category', params.id, actor);
+    return res;
   }
 
   @Get('products')
@@ -443,8 +409,13 @@ export class AdminCatalogController {
 
   // WAJIB dideklarasikan SEBELUM rute products/:id agar 'reorder' tidak tertangkap sebagai :id
   @Patch('products/reorder')
-  reorderProducts(@Body(new ZodValidationPipe(reorderProductsSchema)) dto: ReorderProductsDto) {
-    return this.service.reorderProducts(dto);
+  async reorderProducts(
+    @Body(new ZodValidationPipe(reorderProductsSchema)) dto: ReorderProductsDto,
+    @ExecutionContextUser() actor?: AdminProfile,
+  ) {
+    const res = await this.service.reorderProducts(dto);
+    this.logAudit('reorder_products', `count=${dto.items.length}`, actor);
+    return res;
   }
 
   @Get('products/:id')
@@ -453,100 +424,152 @@ export class AdminCatalogController {
   }
 
   @Post('products')
-  createProduct(@Body(new ZodValidationPipe(createProductSchema)) dto: CreateProductDto) {
-    return this.service.createProduct(dto);
+  async createProduct(
+    @Body(new ZodValidationPipe(createProductSchema)) dto: CreateProductDto,
+    @ExecutionContextUser() actor?: AdminProfile,
+  ) {
+    const res = await this.service.createProduct(dto);
+    this.logAudit('create_product', res.id, actor);
+    return res;
   }
 
   @Put('products/:id')
-  atomicUpdateProduct(
+  async atomicUpdateProduct(
     @Param(new ZodValidationPipe(uuidParamSchema)) params: { id: string },
     @Body(new ZodValidationPipe(atomicUpdateProductSchema)) dto: AtomicUpdateProductDto,
+    @ExecutionContextUser() actor?: AdminProfile,
   ) {
-    return this.service.atomicUpdateProduct(params.id, dto);
+    const res = await this.service.atomicUpdateProduct(params.id, dto);
+    this.logAudit('atomic_update_product', params.id, actor);
+    return res;
   }
 
   @Patch('products/:id')
-  updateProduct(
+  async updateProduct(
     @Param(new ZodValidationPipe(uuidParamSchema)) params: { id: string },
     @Body(new ZodValidationPipe(updateProductSchema)) dto: UpdateProductDto,
+    @ExecutionContextUser() actor?: AdminProfile,
   ) {
-    return this.service.updateProduct(params.id, dto);
+    const res = await this.service.updateProduct(params.id, dto);
+    this.logAudit('update_product', params.id, actor);
+    return res;
   }
 
   @Patch('products/:id/availability')
-  setProductAvailability(
+  async setProductAvailability(
     @Param(new ZodValidationPipe(uuidParamSchema)) params: { id: string },
     @Body(new ZodValidationPipe(availabilitySchema)) dto: AvailabilityDto,
+    @ExecutionContextUser() actor?: AdminProfile,
   ) {
-    return this.service.setProductAvailability(params.id, dto);
+    const res = await this.service.setProductAvailability(params.id, dto);
+    this.logAudit('set_availability', `${params.id}:${dto.isAvailable}`, actor);
+    return res;
   }
 
   @Delete('products/:id')
-  deleteProduct(@Param(new ZodValidationPipe(uuidParamSchema)) params: { id: string }) {
-    return this.service.deleteProduct(params.id);
+  async deleteProduct(
+    @Param(new ZodValidationPipe(uuidParamSchema)) params: { id: string },
+    @ExecutionContextUser() actor?: AdminProfile,
+  ) {
+    const res = await this.service.deleteProduct(params.id);
+    this.logAudit('delete_product', params.id, actor);
+    return res;
   }
 
   @Post('products/:id/variants')
-  createVariant(
+  async createVariant(
     @Param(new ZodValidationPipe(uuidParamSchema)) params: { id: string },
     @Body(new ZodValidationPipe(createVariantSchema)) dto: CreateVariantDto,
+    @ExecutionContextUser() actor?: AdminProfile,
   ) {
-    return this.service.createVariant(params.id, dto);
+    const res = await this.service.createVariant(params.id, dto);
+    this.logAudit('create_variant', `${params.id}:${res.id}`, actor);
+    return res;
   }
 
   @Patch('variants/:id')
-  updateVariant(
+  async updateVariant(
     @Param(new ZodValidationPipe(uuidParamSchema)) params: { id: string },
     @Body(new ZodValidationPipe(updateVariantSchema)) dto: UpdateVariantDto,
+    @ExecutionContextUser() actor?: AdminProfile,
   ) {
-    return this.service.updateVariant(params.id, dto);
+    const res = await this.service.updateVariant(params.id, dto);
+    this.logAudit('update_variant', params.id, actor);
+    return res;
   }
 
   @Delete('variants/:id')
-  deleteVariant(@Param(new ZodValidationPipe(uuidParamSchema)) params: { id: string }) {
-    return this.service.deleteVariant(params.id);
+  async deleteVariant(
+    @Param(new ZodValidationPipe(uuidParamSchema)) params: { id: string },
+    @ExecutionContextUser() actor?: AdminProfile,
+  ) {
+    const res = await this.service.deleteVariant(params.id);
+    this.logAudit('delete_variant', params.id, actor);
+    return res;
   }
 
   @Post('products/:id/addon-groups')
-  createAddonGroup(
+  async createAddonGroup(
     @Param(new ZodValidationPipe(uuidParamSchema)) params: { id: string },
     @Body(new ZodValidationPipe(createAddonGroupSchema)) dto: CreateAddonGroupDto,
+    @ExecutionContextUser() actor?: AdminProfile,
   ) {
-    return this.service.createAddonGroup(params.id, dto);
+    const res = await this.service.createAddonGroup(params.id, dto);
+    this.logAudit('create_addon_group', `${params.id}:${res.id}`, actor);
+    return res;
   }
 
   @Patch('addon-groups/:id')
-  updateAddonGroup(
+  async updateAddonGroup(
     @Param(new ZodValidationPipe(uuidParamSchema)) params: { id: string },
     @Body(new ZodValidationPipe(updateAddonGroupSchema)) dto: UpdateAddonGroupDto,
+    @ExecutionContextUser() actor?: AdminProfile,
   ) {
-    return this.service.updateAddonGroup(params.id, dto);
+    const res = await this.service.updateAddonGroup(params.id, dto);
+    this.logAudit('update_addon_group', params.id, actor);
+    return res;
   }
 
   @Delete('addon-groups/:id')
-  deleteAddonGroup(@Param(new ZodValidationPipe(uuidParamSchema)) params: { id: string }) {
-    return this.service.deleteAddonGroup(params.id);
+  async deleteAddonGroup(
+    @Param(new ZodValidationPipe(uuidParamSchema)) params: { id: string },
+    @ExecutionContextUser() actor?: AdminProfile,
+  ) {
+    const res = await this.service.deleteAddonGroup(params.id);
+    this.logAudit('delete_addon_group', params.id, actor);
+    return res;
   }
 
   @Post('addon-groups/:id/options')
-  createAddonOption(
+  async createAddonOption(
     @Param(new ZodValidationPipe(uuidParamSchema)) params: { id: string },
     @Body(new ZodValidationPipe(createAddonOptionSchema)) dto: CreateAddonOptionDto,
+    @ExecutionContextUser() actor?: AdminProfile,
   ) {
-    return this.service.createAddonOption(params.id, dto);
+    const res = await this.service.createAddonOption(params.id, dto);
+    this.logAudit('create_addon_option', `${params.id}:${res.id}`, actor);
+    return res;
   }
 
   @Patch('addon-options/:id')
-  updateAddonOption(
+  async updateAddonOption(
     @Param(new ZodValidationPipe(uuidParamSchema)) params: { id: string },
     @Body(new ZodValidationPipe(updateAddonOptionSchema)) dto: UpdateAddonOptionDto,
+    @ExecutionContextUser() actor?: AdminProfile,
   ) {
-    return this.service.updateAddonOption(params.id, dto);
+    const res = await this.service.updateAddonOption(params.id, dto);
+    this.logAudit('update_addon_option', params.id, actor);
+    return res;
   }
 
   @Delete('addon-options/:id')
-  deleteAddonOption(@Param(new ZodValidationPipe(uuidParamSchema)) params: { id: string }) {
-    return this.service.deleteAddonOption(params.id);
+  async deleteAddonOption(
+    @Param(new ZodValidationPipe(uuidParamSchema)) params: { id: string },
+    @ExecutionContextUser() actor?: AdminProfile,
+  ) {
+    const res = await this.service.deleteAddonOption(params.id);
+    this.logAudit('delete_addon_option', params.id, actor);
+    return res;
   }
 }
 

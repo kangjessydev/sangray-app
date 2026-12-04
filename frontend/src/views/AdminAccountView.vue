@@ -32,10 +32,11 @@ import {
   loadDeliveryOperations,
   loadNotificationSettings,
   loadStoreOperations,
+  syncCourierOnlineStatusToApi,
   syncOperationalSettingsToApi,
+  syncStoreEmergencyCloseToApi,
   trySaveBusinessProfile,
   trySaveDeliveryOperations,
-  trySaveStoreOperations,
   type BusinessProfileSettings,
   type DeliveryOperationsSettings,
   type NotificationSettings,
@@ -54,6 +55,10 @@ const loggedInRole = computed<StaffPreviewRole>(() =>
     ? 'COURIER'
     : 'ADMIN',
 );
+const rawStaffRole = computed(() => (authStore.adminUser?.role || '').trim().toLowerCase());
+const canManageShippingAndPayments = computed(
+  () => loggedInRole.value === 'ADMIN' && rawStaffRole.value === 'owner',
+);
 const canPreviewRoles = computed(() => loggedInRole.value === 'ADMIN');
 const activeRole = ref<StaffPreviewRole>(loggedInRole.value);
 
@@ -61,14 +66,10 @@ function formatStaffRoleLabel(role?: string, uiRole?: string): string {
   switch ((role || '').trim().toLowerCase()) {
     case 'owner':
       return 'Owner';
-    case 'manager':
-      return 'Manager';
-    case 'staff':
-      return 'Staf / Kasir';
     case 'courier':
       return 'Kurir Kafe';
     default:
-      return uiRole === 'COURIER' ? 'Kurir Kafe' : 'Admin';
+      return uiRole === 'COURIER' ? 'Kurir Kafe' : 'Owner';
   }
 }
 
@@ -98,58 +99,64 @@ const dynamicPaymentMethods = ref<PaymentMethodItem[]>([]);
 
 const isClosedNoteSheetOpen = ref(false);
 const draftClosedNote = ref('');
+const isCourierReasonSheetOpen = ref(false);
+const draftCourierOfflineReason = ref('');
 const isBusinessSheetOpen = ref(false);
 const isNotificationSheetOpen = ref(false);
 const isLogoutSheetOpen = ref(false);
+const isLoadingOps = ref(true);
 const isSavingOperational = ref(false);
 const isLoggingOut = ref(false);
 
-function showStorageErrorToast(isQuotaExceeded: boolean, label: string): void {
-  toastStore.error(
-    isQuotaExceeded ? 'Penyimpanan browser penuh' : `Gagal menyimpan ${label}`,
-    isQuotaExceeded
-      ? 'Hapus sebagian data atau gunakan gambar berukuran lebih kecil.'
-      : 'Browser tidak mengizinkan penyimpanan lokal.',
-  );
+function showStorageErrorWarning(): void {
+  // Best-effort localStorage sync after server success; never block operational mutations
 }
 
 onMounted(async () => {
-  const [opsResult, shippingList, paymentList] = await Promise.all([
-    fetchOperationalSettingsFromApi(),
-    fetchAdminShippingMethods().catch(() => [] as ShippingMethodItem[]),
-    fetchAdminPaymentMethods().catch(() => [] as PaymentMethodItem[]),
-  ]);
-  if (opsResult?.data) {
-    storeOps.value = opsResult.data.storeOperations;
-    deliveryOps.value = opsResult.data.deliveryOperations;
-    businessProfile.value = opsResult.data.businessProfile;
-  } else {
-    storeOps.value = loadStoreOperations();
-    deliveryOps.value = loadDeliveryOperations();
-    businessProfile.value = loadBusinessProfile();
+  try {
+    const [opsResult, shippingList, paymentList] = await Promise.all([
+      fetchOperationalSettingsFromApi(),
+      canManageShippingAndPayments.value
+        ? fetchAdminShippingMethods().catch(() => [] as ShippingMethodItem[])
+        : Promise.resolve([] as ShippingMethodItem[]),
+      canManageShippingAndPayments.value
+        ? fetchAdminPaymentMethods().catch(() => [] as PaymentMethodItem[])
+        : Promise.resolve([] as PaymentMethodItem[]),
+    ]);
+    if (opsResult?.data) {
+      storeOps.value = opsResult.data.storeOperations;
+      deliveryOps.value = opsResult.data.deliveryOperations;
+      businessProfile.value = opsResult.data.businessProfile;
+    } else {
+      storeOps.value = loadStoreOperations();
+      deliveryOps.value = loadDeliveryOperations();
+      businessProfile.value = loadBusinessProfile();
+    }
+    dynamicShippingMethods.value = shippingList;
+    dynamicPaymentMethods.value = paymentList;
+  } finally {
+    isLoadingOps.value = false;
   }
-  dynamicShippingMethods.value = shippingList;
-  dynamicPaymentMethods.value = paymentList;
 });
 
 const weeklyScheduleSummary = computed(() => {
   const openDays = storeOps.value.weeklySchedule.filter((d) => d.isOpen);
   if (openDays.length === 0) return 'Semua hari libur';
+  const allowScheduled = storeOps.value.allowScheduledOrders === true;
   const slotCount = storeOps.value.scheduledTimeSlots?.length ?? 0;
-  const schedTag =
-    storeOps.value.allowScheduledOrders === false
-      ? 'Hanya Kirim Langsung'
-      : slotCount > 0
-        ? `${slotCount} slot jadwal`
-        : 'Belum ada slot jadwal';
+  const schedTag = allowScheduled
+    ? slotCount > 0
+      ? ` • ${slotCount} slot jadwal`
+      : ' • Belum ada slot jadwal'
+    : '';
   if (openDays.length === 7) {
     const first = openDays[0];
     const allSame = openDays.every(
       (d) => d.openTime === first.openTime && d.closeTime === first.closeTime,
     );
-    if (allSame) return `Setiap hari ${first.openTime}–${first.closeTime} • ${schedTag}`;
+    if (allSame) return `Setiap hari ${first.openTime}–${first.closeTime} WIB${schedTag}`;
   }
-  return `${openDays.length} hari buka • ${schedTag}`;
+  return `${openDays.length} hari buka (WIB)${schedTag}`;
 });
 
 const deliveryMethodsSummary = computed(() => {
@@ -176,29 +183,24 @@ const notificationSummary = computed(() => {
 });
 
 async function toggleStoreOpen(): Promise<void> {
-  if (isSavingOperational.value) return;
-  const previous = {
-    ...storeOps.value,
-    weeklySchedule: storeOps.value.weeklySchedule.map((d) => ({ ...d })),
-  };
+  if (isSavingOperational.value || isLoadingOps.value) return;
   const nextIsOpen = !storeOps.value.isOpen;
-  const res = trySaveStoreOperations({ ...storeOps.value, isOpen: nextIsOpen });
-  if (!res.ok) {
-    showStorageErrorToast(res.isQuotaExceeded, 'status toko');
-    return;
-  }
   isSavingOperational.value = true;
   try {
-    const syncRes = await syncOperationalSettingsToApi({ storeOperations: res.data });
+    const syncRes = await syncStoreEmergencyCloseToApi(
+      !nextIsOpen,
+      nextIsOpen ? undefined : storeOps.value.closedNote || undefined,
+    );
     if (!syncRes.synced) {
-      storeOps.value = trySaveStoreOperations(previous).data;
       toastStore.error(
         'Gagal memperbarui status toko di server',
         syncRes.error || 'Periksa koneksi atau sesi login Anda.',
       );
       return;
     }
-    storeOps.value = syncRes.data?.storeOperations ?? res.data;
+    if (syncRes.data?.storeOperations) {
+      storeOps.value = syncRes.data.storeOperations;
+    }
     toastStore.success(
       storeOps.value.isOpen
         ? 'Toko dibuka — pelanggan dapat membuat pesanan'
@@ -215,32 +217,20 @@ function openClosedNoteSheet(): void {
 }
 
 async function submitClosedNote(): Promise<void> {
-  if (isSavingOperational.value) return;
-  const previous = {
-    ...storeOps.value,
-    weeklySchedule: storeOps.value.weeklySchedule.map((d) => ({ ...d })),
-  };
-  const res = trySaveStoreOperations({
-    ...storeOps.value,
-    isOpen: false,
-    closedNote: draftClosedNote.value.trim(),
-  });
-  if (!res.ok) {
-    showStorageErrorToast(res.isQuotaExceeded, 'alasan tutup toko');
-    return;
-  }
+  if (isSavingOperational.value || isLoadingOps.value) return;
   isSavingOperational.value = true;
   try {
-    const syncRes = await syncOperationalSettingsToApi({ storeOperations: res.data });
+    const syncRes = await syncStoreEmergencyCloseToApi(true, draftClosedNote.value.trim());
     if (!syncRes.synced) {
-      storeOps.value = trySaveStoreOperations(previous).data;
       toastStore.error(
         'Gagal menyimpan alasan tutup toko ke server',
         syncRes.error || 'Periksa koneksi atau sesi login Anda.',
       );
       return;
     }
-    storeOps.value = syncRes.data?.storeOperations ?? res.data;
+    if (syncRes.data?.storeOperations) {
+      storeOps.value = syncRes.data.storeOperations;
+    }
     isClosedNoteSheetOpen.value = false;
     toastStore.success('Alasan tutup toko disimpan.');
   } finally {
@@ -250,24 +240,21 @@ async function submitClosedNote(): Promise<void> {
 
 async function handleSaveBusiness(nextProfile: BusinessProfileSettings): Promise<void> {
   if (isSavingOperational.value) return;
-  const previous = { ...businessProfile.value };
-  const res = trySaveBusinessProfile(nextProfile);
-  if (!res.ok) {
-    showStorageErrorToast(res.isQuotaExceeded, 'profil outlet');
-    return;
-  }
   isSavingOperational.value = true;
   try {
-    const syncRes = await syncOperationalSettingsToApi({ businessProfile: res.data });
+    const syncRes = await syncOperationalSettingsToApi({ businessProfile: nextProfile });
     if (!syncRes.synced) {
-      businessProfile.value = trySaveBusinessProfile(previous).data;
       toastStore.error(
         'Gagal menyimpan profil outlet ke server',
         syncRes.error || 'Periksa koneksi atau sesi login Anda.',
       );
       return;
     }
-    businessProfile.value = syncRes.data?.businessProfile ?? res.data;
+    const saved = syncRes.data?.businessProfile ?? nextProfile;
+    businessProfile.value = saved;
+    if (!trySaveBusinessProfile(saved).ok) {
+      showStorageErrorWarning();
+    }
     isBusinessSheetOpen.value = false;
     toastStore.success('Profil outlet berhasil diperbarui.');
   } finally {
@@ -277,29 +264,63 @@ async function handleSaveBusiness(nextProfile: BusinessProfileSettings): Promise
 
 async function toggleCourierOnline(): Promise<void> {
   if (isSavingOperational.value) return;
-  const previous = { ...deliveryOps.value };
   const nextVal = !deliveryOps.value.isCafeCourierOnline;
-  const res = trySaveDeliveryOperations({
+  const nextPayload = {
     ...deliveryOps.value,
     isCafeCourierOnline: nextVal,
-  });
-  if (!res.ok) {
-    showStorageErrorToast(res.isQuotaExceeded, 'status siap antar');
-    return;
-  }
+    cafeCourierOfflineReason: nextVal ? '' : (deliveryOps.value.cafeCourierOfflineReason ?? ''),
+  };
   isSavingOperational.value = true;
   try {
-    const syncRes = await syncOperationalSettingsToApi({ deliveryOperations: res.data });
+    const syncRes = await syncCourierOnlineStatusToApi(nextVal);
     if (!syncRes.synced) {
-      deliveryOps.value = trySaveDeliveryOperations(previous).data;
       toastStore.error(
         'Gagal mengubah status kurir di server',
         syncRes.error || 'Periksa koneksi atau sesi login Anda.',
       );
       return;
     }
-    deliveryOps.value = syncRes.data?.deliveryOperations ?? res.data;
+    const saved = syncRes.data?.deliveryOperations ?? nextPayload;
+    deliveryOps.value = saved;
+    if (!trySaveDeliveryOperations(saved).ok) {
+      showStorageErrorWarning();
+    }
     toastStore.success(nextVal ? 'Status Siap Antar diaktifkan.' : 'Status Siap Antar dimatikan.');
+  } finally {
+    isSavingOperational.value = false;
+  }
+}
+
+function openCourierOfflineReasonSheet(): void {
+  draftCourierOfflineReason.value = deliveryOps.value.cafeCourierOfflineReason ?? '';
+  isCourierReasonSheetOpen.value = true;
+}
+
+async function submitCourierOfflineReason(): Promise<void> {
+  if (isSavingOperational.value) return;
+  const reason = draftCourierOfflineReason.value.trim();
+  const nextPayload = {
+    ...deliveryOps.value,
+    isCafeCourierOnline: false,
+    cafeCourierOfflineReason: reason,
+  };
+  isSavingOperational.value = true;
+  try {
+    const syncRes = await syncCourierOnlineStatusToApi(false, reason);
+    if (!syncRes.synced) {
+      toastStore.error(
+        'Gagal menyimpan alasan kurir offline ke server',
+        syncRes.error || 'Periksa koneksi atau sesi login Anda.',
+      );
+      return;
+    }
+    const saved = syncRes.data?.deliveryOperations ?? nextPayload;
+    deliveryOps.value = saved;
+    if (!trySaveDeliveryOperations(saved).ok) {
+      showStorageErrorWarning();
+    }
+    isCourierReasonSheetOpen.value = false;
+    toastStore.success('Alasan kurir offline disimpan.');
   } finally {
     isSavingOperational.value = false;
   }
@@ -312,7 +333,7 @@ async function confirmLogout(): Promise<void> {
     await authStore.logout();
     isLogoutSheetOpen.value = false;
     toastStore.success('Anda telah keluar dari sesi staf.');
-    await router.replace('/staff/login');
+    await router.replace('/login');
   } finally {
     isLoggingOut.value = false;
   }
@@ -338,7 +359,7 @@ async function confirmLogout(): Promise<void> {
               : 'bg-amber-100 text-amber-800'
           "
         >
-          <span>{{ activeRole === 'ADMIN' ? 'Admin & Dapur' : 'Kurir Kafe' }}</span>
+          <span>{{ activeRole === 'ADMIN' ? 'Owner / Admin' : 'Kurir Kafe' }}</span>
         </span>
       </template>
       <template #bottom>
@@ -360,7 +381,7 @@ async function confirmLogout(): Promise<void> {
                 : 'text-gray-600 hover:text-gray-900'
             "
           >
-            Admin / Kasir
+            Owner / Admin
           </button>
           <button
             type="button"
@@ -427,7 +448,7 @@ async function confirmLogout(): Promise<void> {
               type="button"
               role="switch"
               :aria-checked="storeOps.isOpen"
-              :disabled="isSavingOperational"
+              :disabled="isSavingOperational || isLoadingOps"
               aria-label="Toggle buka atau tutup toko"
               class="relative inline-flex h-7 w-12 p-1 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
               :class="storeOps.isOpen ? 'bg-[#0F3822]' : 'bg-gray-300'"
@@ -450,7 +471,8 @@ async function confirmLogout(): Promise<void> {
             </p>
             <button
               type="button"
-              class="text-xs font-bold text-[#0F3822] hover:underline shrink-0 cursor-pointer"
+              :disabled="isSavingOperational || isLoadingOps"
+              class="text-xs font-bold text-[#0F3822] hover:underline shrink-0 cursor-pointer disabled:opacity-50"
               @click="openClosedNoteSheet"
             >
               Ubah
@@ -458,8 +480,11 @@ async function confirmLogout(): Promise<void> {
           </div>
         </div>
 
-        <!-- Inline Toggle Status Kurir (COURIER) -->
-        <div v-else class="p-4 space-y-3">
+        <!-- Inline Toggle Status Kurir Kafe (Owner & Kurir) -->
+        <div
+          class="p-4 space-y-3"
+          :class="activeRole === 'ADMIN' ? 'border-t border-gray-100' : ''"
+        >
           <div class="flex items-center justify-between gap-3">
             <div class="flex items-center gap-3 min-w-0">
               <div
@@ -469,7 +494,7 @@ async function confirmLogout(): Promise<void> {
                 <Truck class="w-5 h-5" />
               </div>
               <div class="min-w-0">
-                <p class="text-sm font-bold text-gray-900">Status Siap Antar</p>
+                <p class="text-sm font-bold text-gray-900">Status Kurir Kafe</p>
                 <p class="text-xs text-gray-500">
                   {{ deliveryOps.isCafeCourierOnline ? 'Online • Siap terima tugas' : 'Offline • Tidak terima tugas' }}
                 </p>
@@ -482,7 +507,7 @@ async function confirmLogout(): Promise<void> {
               :aria-checked="deliveryOps.isCafeCourierOnline"
               :disabled="isSavingOperational"
               aria-label="Toggle status siap antar kurir"
-              class="relative inline-flex h-7 w-12 p-1 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50"
+              class="relative inline-flex h-7 w-12 p-1 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
               :class="deliveryOps.isCafeCourierOnline ? 'bg-[#0F3822]' : 'bg-gray-300'"
               @click="toggleCourierOnline"
             >
@@ -493,7 +518,27 @@ async function confirmLogout(): Promise<void> {
             </button>
           </div>
 
-          <div class="bg-[#F7FAF8] rounded-2xl p-3 border border-gray-200/60 flex items-start gap-2.5">
+          <div
+            v-if="!deliveryOps.isCafeCourierOnline"
+            class="bg-[#F7FAF8] rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 border border-gray-200/60"
+          >
+            <p class="text-xs text-gray-600 truncate">
+              <span class="font-semibold text-gray-800">Alasan:</span>
+              {{ deliveryOps.cafeCourierOfflineReason || 'Belum ada alasan offline' }}
+            </p>
+            <button
+              type="button"
+              class="text-xs font-bold text-[#0F3822] hover:underline shrink-0 cursor-pointer"
+              @click="openCourierOfflineReasonSheet"
+            >
+              Ubah
+            </button>
+          </div>
+
+          <div
+            v-if="activeRole !== 'ADMIN'"
+            class="bg-[#F7FAF8] rounded-2xl p-3 border border-gray-200/60 flex items-start gap-2.5"
+          >
             <MapPin class="w-4 h-4 text-[#0F3822] shrink-0 mt-0.5" />
             <div class="min-w-0">
               <p class="text-xs font-bold text-gray-900">{{ businessProfile.storeName }}</p>
@@ -540,7 +585,7 @@ async function confirmLogout(): Promise<void> {
                   <Clock class="w-5 h-5" />
                 </div>
                 <div class="min-w-0">
-                  <p class="text-sm font-bold text-gray-900">Jam Buka &amp; Pesanan Terjadwal</p>
+                  <p class="text-sm font-bold text-gray-900">Jam Operasional</p>
                   <p class="text-xs text-gray-500 truncate tabular-nums">{{ weeklyScheduleSummary }}</p>
                 </div>
               </div>
@@ -681,6 +726,45 @@ async function confirmLogout(): Promise<void> {
             :disabled="isSavingOperational"
             class="h-11 rounded-2xl bg-[#0F3822] text-white text-xs font-bold hover:bg-[#14472C] disabled:opacity-60 inline-flex items-center justify-center gap-1.5 cursor-pointer"
             @click="submitClosedNote"
+          >
+            <Check class="h-4 w-4" />
+            <span>Simpan</span>
+          </button>
+        </div>
+      </template>
+    </BottomSheet>
+
+    <BottomSheet
+      v-model:open="isCourierReasonSheetOpen"
+      title="Alasan Kurir Kafe Offline"
+      description="Pesan ini tampil ke pelanggan di checkout saat Kurir Kafe dinonaktifkan sementara."
+      :show-close-button="true"
+      close-label="Tutup"
+      content-class="px-5 pt-4 pb-6"
+    >
+      <div class="space-y-3 pb-2">
+        <textarea
+          v-model="draftCourierOfflineReason"
+          rows="3"
+          maxlength="250"
+          placeholder="Contoh: Kurir sedang mengantar pesanan atau hujan deras, silakan pilih GoSend / Pickup."
+          class="w-full px-3.5 py-2.5 rounded-2xl border border-gray-200 bg-[#F7FAF8] text-xs font-medium text-gray-900 focus:outline-none focus:bg-white focus:border-[#0F3822]"
+        />
+      </div>
+      <template #footer="{ close }">
+        <div class="grid grid-cols-2 gap-2.5 pt-3 border-t border-gray-100">
+          <button
+            type="button"
+            class="h-11 rounded-2xl border border-gray-200 bg-white text-xs font-bold text-gray-700 hover:bg-gray-50 cursor-pointer"
+            @click="close"
+          >
+            Batal
+          </button>
+          <button
+            type="button"
+            :disabled="isSavingOperational"
+            class="h-11 rounded-2xl bg-[#0F3822] text-white text-xs font-bold hover:bg-[#14472C] disabled:opacity-60 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            @click="submitCourierOfflineReason"
           >
             <Check class="h-4 w-4" />
             <span>Simpan</span>

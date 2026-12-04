@@ -20,11 +20,13 @@ const props = defineProps<{
   bankPromoBadge: string | null;
   cashPromoBadge: string | null;
   getPromoBadge?: (code: string) => string | null;
+  loadError?: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: 'update:open', value: boolean): void;
   (e: 'select', method: string): void;
+  (e: 'retry'): void;
 }>();
 
 const openTooltipCode = ref<string | null>(null);
@@ -190,15 +192,29 @@ function onMethodClick(item: PaymentMethodItem) {
       </div>
     </div>
 
-    <!-- Empty state jujur saat kafe belum mengatur metode pembayaran -->
+    <!-- Empty state jujur saat kafe belum mengatur metode pembayaran atau gagal memuat -->
     <div
       v-else
-      class="rounded-2xl bg-[#F7FAF8] border border-gray-200/80 px-4 py-5 text-center space-y-1"
+      class="rounded-2xl bg-[#F7FAF8] border border-gray-200/80 px-4 py-5 text-center space-y-2"
     >
-      <p class="text-xs font-extrabold text-gray-800">Metode Pembayaran Belum Tersedia</p>
-      <p class="text-[11px] font-medium text-gray-500 leading-relaxed">
-        Kafe belum mengaktifkan metode pembayaran untuk layanan ini. Silakan hubungi kasir atau coba beberapa saat lagi.
+      <p class="text-xs font-extrabold text-gray-800">
+        {{ loadError ? 'Gagal Memuat Metode Pembayaran' : 'Metode Pembayaran Belum Tersedia' }}
       </p>
+      <p class="text-[11px] font-medium text-gray-500 leading-relaxed">
+        {{
+          loadError
+            ? 'Koneksi ke server terganggu saat mengambil daftar metode pembayaran.'
+            : 'Kafe belum mengaktifkan metode pembayaran untuk layanan ini. Silakan hubungi kasir atau coba beberapa saat lagi.'
+        }}
+      </p>
+      <button
+        v-if="loadError"
+        type="button"
+        @click="emit('retry')"
+        class="mt-1 inline-flex items-center justify-center px-4 h-9 rounded-full bg-[#0F3822] text-white text-xs font-bold hover:bg-[#174E31] active:scale-[0.98] transition-[background-color,transform] duration-150 cursor-pointer"
+      >
+        Coba Lagi
+      </button>
     </div>
   </BottomSheet>
 </template>

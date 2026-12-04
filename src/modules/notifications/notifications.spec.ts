@@ -7,8 +7,8 @@ import { eq, inArray } from 'drizzle-orm';
 import { AppModule } from '../../app.module';
 import { BigIntSerializerInterceptor, GlobalExceptionFilter } from '../../common/http.common';
 import { DRIZZLE_DB, DrizzleDb } from '../../database/database.module';
-import { notifications, promotions, pushSubscriptions } from '../../database/schema';
-import { AuthService } from '../auth/auth.module';
+import { adminUsers, notifications, promotions, pushSubscriptions } from '../../database/schema';
+import { AuthService, hashPassword } from '../auth/auth.module';
 import { broadcastNotificationSchema, pushSubscribeSchema } from './notifications.dto';
 
 describe('Notifications Module — ADR-014 In-App & VAPID Web Push (Sub-Fase 2B-1)', () => {
@@ -19,6 +19,7 @@ describe('Notifications Module — ADR-014 In-App & VAPID Web Push (Sub-Fase 2B-
   let courierCookie = '';
   const createdNotifIds: string[] = [];
   const createdEndpoints: string[] = [];
+  const createdAdminUserIds: string[] = [];
 
   before(async () => {
     app = await NestFactory.create(AppModule, { logger: false });
@@ -29,16 +30,46 @@ describe('Notifications Module — ADR-014 In-App & VAPID Web Push (Sub-Fase 2B-
     baseUrl = `${await app.getUrl()}/api/v1`;
     db = app.get<DrizzleDb>(DRIZZLE_DB);
 
+    const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const ownerEmail = `notif-owner-${suffix}@sangray.test`;
+    const courierEmail = `notif-courier-${suffix}@sangray.test`;
+    const ownerPassword = 'NotifOwner2026!';
+    const courierPassword = 'NotifCourier2026!';
+
+    const [ownerRow] = await db
+      .insert(adminUsers)
+      .values({
+        email: ownerEmail,
+        passwordHash: await hashPassword(ownerPassword),
+        fullName: 'Test Owner Notifications',
+        role: 'owner',
+        isActive: true,
+      })
+      .returning({ id: adminUsers.id });
+    if (ownerRow) createdAdminUserIds.push(ownerRow.id);
+
+    const [courierRow] = await db
+      .insert(adminUsers)
+      .values({
+        email: courierEmail,
+        passwordHash: await hashPassword(courierPassword),
+        fullName: 'Test Courier Notifications',
+        role: 'courier',
+        isActive: true,
+      })
+      .returning({ id: adminUsers.id });
+    if (courierRow) createdAdminUserIds.push(courierRow.id);
+
     const authService = app.get(AuthService);
     const ownerRes = await authService.login({
-      email: 'owner@sangray.id',
-      password: 'AdminSangray2026!',
+      email: ownerEmail,
+      password: ownerPassword,
     });
     ownerCookie = `sangray_staff_session=${ownerRes.token}`;
 
     const courierRes = await authService.login({
-      email: 'kurir@sangray.id',
-      password: 'KurirSangray2026!',
+      email: courierEmail,
+      password: courierPassword,
     });
     courierCookie = `sangray_staff_session=${courierRes.token}`;
   });
@@ -51,6 +82,9 @@ describe('Notifications Module — ADR-014 In-App & VAPID Web Push (Sub-Fase 2B-
       await db
         .delete(pushSubscriptions)
         .where(inArray(pushSubscriptions.endpoint, createdEndpoints));
+    }
+    if (createdAdminUserIds.length > 0) {
+      await db.delete(adminUsers).where(inArray(adminUsers.id, createdAdminUserIds));
     }
     await app.close();
   });
@@ -233,5 +267,62 @@ describe('Notifications Module — ADR-014 In-App & VAPID Web Push (Sub-Fase 2B-
 
     createdNotifIds.push(notifs[0].id);
     await db.delete(promotions).where(eq(promotions.id, promo.id));
+  });
+
+  it('PATCH & DELETE /admin/notifications/broadcasts/:id hanya untuk owner dan memperbarui/menghapus broadcast', async () => {
+    const createRes = await fetch(`${baseUrl}/admin/notifications/broadcast`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: ownerCookie },
+      body: JSON.stringify({
+        category: 'info',
+        title: 'Info Uji Patch Delete',
+        body: 'Broadcast untuk pengujian PATCH dan DELETE.',
+        isPinned: true,
+        sendPush: false,
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const created = (await createRes.json()) as { notification: { id: string; isPinned: boolean } };
+    const id = created.notification.id;
+    createdNotifIds.push(id);
+    assert.equal(created.notification.isPinned, true);
+
+    // Kurir dilarang PATCH (403)
+    const courierPatch = await fetch(`${baseUrl}/admin/notifications/broadcasts/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: courierCookie },
+      body: JSON.stringify({ isPinned: false }),
+    });
+    assert.equal(courierPatch.status, 403);
+
+    // Owner bisa unpin via PATCH (200)
+    const ownerPatch = await fetch(`${baseUrl}/admin/notifications/broadcasts/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: ownerCookie },
+      body: JSON.stringify({ isPinned: false }),
+    });
+    assert.equal(ownerPatch.status, 200);
+    const patched = (await ownerPatch.json()) as { id: string; isPinned: boolean };
+    assert.equal(patched.isPinned, false);
+
+    // Kurir dilarang DELETE (403)
+    const courierDelete = await fetch(`${baseUrl}/admin/notifications/broadcasts/${id}`, {
+      method: 'DELETE',
+      headers: { Cookie: courierCookie },
+    });
+    assert.equal(courierDelete.status, 403);
+
+    // Owner bisa DELETE (200) dan row hilang dari DB
+    const ownerDelete = await fetch(`${baseUrl}/admin/notifications/broadcasts/${id}`, {
+      method: 'DELETE',
+      headers: { Cookie: ownerCookie },
+    });
+    assert.equal(ownerDelete.status, 200);
+    const deletedBody = (await ownerDelete.json()) as { deleted: boolean; id: string };
+    assert.equal(deletedBody.deleted, true);
+    assert.equal(deletedBody.id, id);
+
+    const remaining = await db.select().from(notifications).where(eq(notifications.id, id));
+    assert.equal(remaining.length, 0);
   });
 });

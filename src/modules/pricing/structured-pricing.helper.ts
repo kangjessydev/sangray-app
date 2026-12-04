@@ -85,10 +85,19 @@ function toSafeNonNegativeBigInt(value: unknown, fallback = 0n): bigint {
 export function calculateStructuredFee(
   input: CalculateStructuredFeeInput,
 ): CalculateStructuredFeeResult {
-  const safeDistanceM =
-    Number.isFinite(input.distanceM) && input.distanceM > 0
-      ? Math.round(input.distanceM)
-      : 0;
+  if (!Number.isFinite(input.distanceM) || input.distanceM < 0) {
+    return {
+      available: false,
+      outOfRange: true,
+      baseCalculatedFee: 0n,
+      peakSurcharge: 0n,
+      finalFee: 0n,
+      isPeakHour: false,
+      reason: 'Jarak pengiriman tidak valid',
+    };
+  }
+
+  const safeDistanceM = Math.round(input.distanceM);
 
   if (
     input.maxDistanceM !== null &&

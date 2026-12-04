@@ -213,7 +213,7 @@ describe('Admin Orders Review Moderation RBAC (Fix-14: F-M20)', () => {
     }
   });
 
-  it('GET /admin/orders/reviews mengizinkan owner & manager (200) dan menolak staff/courier (403)', async () => {
+  it('GET /admin/orders/reviews hanya mengizinkan owner (200) dan menolak non-owner/courier (403)', async () => {
     const ownerRes = await fetch(`${baseUrl}/admin/orders/reviews?page=1&limit=10`, {
       headers: { Cookie: ownerCookie },
     });
@@ -230,7 +230,7 @@ describe('Admin Orders Review Moderation RBAC (Fix-14: F-M20)', () => {
     const managerRes = await fetch(`${baseUrl}/admin/orders/reviews`, {
       headers: { Cookie: managerCookie },
     });
-    assert.equal(managerRes.status, 200);
+    assert.equal(managerRes.status, 403);
 
     const staffRes = await fetch(`${baseUrl}/admin/orders/reviews`, {
       headers: { Cookie: staffCookie },

@@ -7,16 +7,11 @@ import {
   Eye,
   EyeOff,
   LogIn,
-  ShieldCheck,
 } from 'lucide-vue-next';
 import { ApiError } from '@/api/client';
 import { resolveAuthenticatedStaffRedirect } from '@/router';
 import { useAuthStore } from '@/stores/auth';
 import { useToastStore } from '@/stores/toast';
-
-const isDevMode = import.meta.env.DEV;
-const DEV_OWNER_EMAIL = 'owner@sangray.id';
-const DEV_OWNER_PASSWORD = 'AdminSangray2026!';
 
 const route = useRoute();
 const router = useRouter();
@@ -73,13 +68,6 @@ async function handleSubmit(): Promise<void> {
     isSubmitting.value = false;
   }
 }
-
-async function handleDevOwnerLogin(): Promise<void> {
-  if (!isDevMode || isSubmitting.value) return;
-  email.value = DEV_OWNER_EMAIL;
-  password.value = DEV_OWNER_PASSWORD;
-  await handleSubmit();
-}
 </script>
 
 <template>
@@ -92,7 +80,7 @@ async function handleDevOwnerLogin(): Promise<void> {
 
       <h1 class="text-xl font-extrabold tracking-tight text-gray-900">Portal Staf Sangray</h1>
       <p class="text-sm text-gray-500 mt-1 leading-relaxed">
-        Masuk sebagai Admin, Dapur, atau Kurir Kafe
+        Masuk sebagai Owner atau Kurir Kafe
       </p>
 
       <!-- Form Email & Password -->
@@ -107,7 +95,7 @@ async function handleDevOwnerLogin(): Promise<void> {
             type="email"
             autocomplete="email"
             required
-            placeholder="owner@sangray.id"
+            placeholder="admin@sangraykopi.com"
             class="w-full h-11 px-4 rounded-2xl border border-gray-200 bg-[#F7FAF8] text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-[#0F3822]/15 focus:border-[#0F3822] focus:bg-white transition-colors"
           />
         </div>
@@ -151,25 +139,6 @@ async function handleDevOwnerLogin(): Promise<void> {
           <span>{{ isSubmitting ? 'Memproses...' : 'Masuk' }}</span>
         </button>
       </form>
-
-      <!-- Akses Cepat Development (Login API Asli, hanya tampil di mode Development) -->
-      <div
-        v-if="isDevMode"
-        class="mt-6 rounded-2xl bg-[#F7FAF8] border border-gray-200/70 p-4 space-y-2.5"
-      >
-        <p class="text-[11px] font-bold uppercase tracking-wider text-gray-500">
-          Login Cepat Development (API Asli)
-        </p>
-        <button
-          type="button"
-          :disabled="isSubmitting"
-          @click="handleDevOwnerLogin"
-          class="w-full h-10 px-3.5 rounded-full bg-white border border-gray-200 hover:border-[#0F3822]/40 hover:bg-[#0F3822]/5 disabled:opacity-60 text-xs font-semibold text-gray-800 flex items-center justify-center gap-1.5 transition-colors active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]/20"
-        >
-          <ShieldCheck class="w-3.5 h-3.5 text-[#0F3822] shrink-0" />
-          <span>Masuk sebagai Owner Dev (owner@sangray.id)</span>
-        </button>
-      </div>
 
       <!-- Footer Ringkas -->
       <div class="mt-6 pt-4 border-t border-gray-100 text-center">

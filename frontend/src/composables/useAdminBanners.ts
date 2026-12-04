@@ -43,7 +43,7 @@ export interface BannerFormDraft {
   sendNotification: boolean;
 }
 
-export type BannerTargetPreset = '/promo' | '/menu' | '/preorder' | 'promo-slug';
+export type BannerTargetPreset = '/promo' | '/menu' | 'promo-slug';
 
 export const BANNER_THEME_OPTIONS: BannerThemeOption[] = [
   {
@@ -95,18 +95,27 @@ export function isValidBannerImageInput(value: string): boolean {
   return SAFE_BANNER_IMAGE_DATA_URL_RE.test(trimmed);
 }
 
+const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
+
 export function isoToDatetimeLocal(iso: string | null | undefined): string {
   if (!iso) return '';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
+  const wib = new Date(date.getTime() + WIB_OFFSET_MS);
   const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return `${wib.getUTCFullYear()}-${pad(wib.getUTCMonth() + 1)}-${pad(wib.getUTCDate())}T${pad(wib.getUTCHours())}:${pad(wib.getUTCMinutes())}`;
 }
 
 export function datetimeLocalToIso(localVal: string): string | null {
   const trimmed = localVal.trim();
   if (!trimmed) return null;
-  const date = new Date(trimmed);
+  let normalized = trimmed;
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(trimmed)) {
+    normalized = `${trimmed}:00+07:00`;
+  } else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(trimmed)) {
+    normalized = `${trimmed}+07:00`;
+  }
+  const date = new Date(normalized);
   if (Number.isNaN(date.getTime())) return null;
   return date.toISOString();
 }
@@ -204,8 +213,9 @@ export function useAdminBanners(options: UseAdminBannersOptions) {
     isLoadingCatalogProducts.value = true;
     try {
       catalogProducts.value = await fetchAdminProducts();
-    } catch {
+    } catch (err) {
       // Non-blocking: admin tetap bisa mengelola field banner lainnya
+      console.warn('[useAdminBanners] Gagal memuat daftar produk katalog:', err);
     } finally {
       isLoadingCatalogProducts.value = false;
     }
@@ -354,7 +364,7 @@ export function useAdminBanners(options: UseAdminBannersOptions) {
   }
 
   async function submitBannerForm(): Promise<void> {
-    if (isSavingBanner.value) return;
+    if (isSavingBanner.value || isCompressingImage.value) return;
 
     const current = draft.value;
     const cleanBadge = current.badge.trim();
@@ -402,8 +412,8 @@ export function useAdminBanners(options: UseAdminBannersOptions) {
       toastStore.error('Format tanggal berakhir (endsAt) tidak valid');
       return;
     }
-    if (startsAtIso && endsAtIso && new Date(endsAtIso).getTime() < new Date(startsAtIso).getTime()) {
-      toastStore.error('Tanggal berakhir tidak boleh lebih awal dari tanggal mulai');
+    if (startsAtIso && endsAtIso && new Date(endsAtIso).getTime() <= new Date(startsAtIso).getTime()) {
+      toastStore.error('Tanggal berakhir harus lebih lambat dari tanggal mulai');
       return;
     }
 

@@ -69,7 +69,7 @@ export class PublicPromotionsController {
 
 @Controller('admin/promotions')
 @UseGuards(AdminAuthGuard, RolesGuard)
-@Roles('owner', 'manager', 'staff')
+@Roles('owner')
 export class AdminPromotionsController {
   constructor(private readonly promotionsService: PromotionsService) {}
 
@@ -79,7 +79,6 @@ export class AdminPromotionsController {
   }
 
   @Post()
-  @Roles('owner', 'manager')
   @HttpCode(HttpStatus.CREATED)
   async create(
     @Body(new ZodValidationPipe(createPromotionSchema)) dto: CreatePromotionDto,
@@ -89,7 +88,6 @@ export class AdminPromotionsController {
   }
 
   @Patch(':id')
-  @Roles('owner', 'manager')
   async update(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body(new ZodValidationPipe(updatePromotionSchema)) dto: UpdatePromotionDto,
@@ -99,7 +97,6 @@ export class AdminPromotionsController {
   }
 
   @Delete(':id')
-  @Roles('owner', 'manager')
   async delete(@Param('id', new ParseUUIDPipe()) id: string) {
     return this.promotionsService.deletePromotion(id);
   }

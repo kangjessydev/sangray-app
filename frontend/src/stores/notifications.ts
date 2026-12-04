@@ -1,12 +1,10 @@
 import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
 import {
-  fetchGuestOrderNotifications,
   fetchPublicNotifications,
   type ServerNotificationCategory,
   type ServerNotificationItem,
 } from '@/utils/notificationsApi';
-import { V2_USER_ORDERS_STORAGE_KEY } from '@/utils/orderHelper';
 
 export type NotificationCategory = ServerNotificationCategory; // 'promo' | 'info'
 
@@ -81,29 +79,6 @@ function persistReadIds(ids: Set<string>): void {
   }
 }
 
-function loadGuestOrderTokens(): Array<{ orderNumber: string; accessToken: string }> {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(V2_USER_ORDERS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    const result: Array<{ orderNumber: string; accessToken: string }> = [];
-    for (const item of parsed) {
-      if (!item || typeof item !== 'object') continue;
-      const obj = item as Record<string, unknown>;
-      const orderNumber = typeof obj.orderNumber === 'string' ? obj.orderNumber.trim() : '';
-      const accessToken = typeof obj.accessToken === 'string' ? obj.accessToken.trim() : '';
-      if (orderNumber.length >= 3 && accessToken.length >= 16) {
-        result.push({ orderNumber, accessToken });
-      }
-    }
-    return result.slice(0, 25);
-  } catch {
-    return [];
-  }
-}
-
 export const useNotificationStore = defineStore('notifications', () => {
   const firstSeenAt = ref<string>(getOrInitFirstSeenAt());
   const guestDeviceId = ref<string>(getOrInitGuestDeviceId());
@@ -144,24 +119,13 @@ export const useNotificationStore = defineStore('notifications', () => {
     isLoading.value = true;
     loadError.value = null;
     try {
-      const guestOrders = loadGuestOrderTokens();
-      const [broadcastRes, orderUpdatesRes] = await Promise.allSettled([
-        fetchPublicNotifications({ since: firstSeenAt.value, limit: 50 }),
-        guestOrders.length > 0 ? fetchGuestOrderNotifications(guestOrders) : Promise.resolve([]),
-      ]);
-
-      if (broadcastRes.status === 'rejected' && orderUpdatesRes.status === 'rejected') {
-        throw broadcastRes.reason instanceof Error
-          ? broadcastRes.reason
-          : new Error('Gagal memuat notifikasi dari server.');
-      }
-
-      const broadcasts = broadcastRes.status === 'fulfilled' ? broadcastRes.value : [];
-      const orderUpdates = orderUpdatesRes.status === 'fulfilled' ? orderUpdatesRes.value : [];
+      const broadcasts = await fetchPublicNotifications({
+        since: firstSeenAt.value,
+        limit: 50,
+      });
 
       const merged = new Map<string, ServerNotificationItem>();
       for (const b of broadcasts) merged.set(b.id, b);
-      for (const o of orderUpdates) merged.set(o.id, o);
 
       const list = Array.from(merged.values()).sort((a, b) => {
         if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;

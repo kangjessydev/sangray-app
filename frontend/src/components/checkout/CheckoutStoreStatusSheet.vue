@@ -12,6 +12,7 @@ const props = defineProps<{
   openTimeLabel?: string;
   scheduledSlotLabel?: string;
   hasScheduledSlot: boolean;
+  allowScheduled?: boolean;
   orderType: 'delivery' | 'pickup';
 }>();
 
@@ -32,26 +33,39 @@ const sheetTitle = computed(() => {
   return 'Sangray sedang tutup';
 });
 
+function formatOpenTimeSentence(label?: string): string {
+  const clean = (label || '').trim();
+  if (!clean) return '';
+  if (/^buka\b/i.test(clean)) return clean;
+  return `Kafe buka kembali ${clean}`;
+}
+
+const showScheduledOptions = computed(() => props.allowScheduled ?? props.hasScheduledSlot);
+
 const sheetBody = computed(() => {
+  const openSentence = formatOpenTimeSentence(props.openTimeLabel);
   if (props.mode === 'just_opened') {
+    if (!showScheduledOptions.value) {
+      return 'Barista kami sudah siap meracik pesananmu. Yuk langsung pesan sekarang!';
+    }
     return 'Barista kami sudah siap meracik pesananmu. Mau langsung diproses sekarang atau tetap sesuai jadwal?';
   }
   if (props.mode === 'just_closed') {
     if (props.hasScheduledSlot && props.scheduledSlotLabel) {
       return `Tenang, kamu tetap bisa pesan untuk jadwal berikutnya: ${props.scheduledSlotLabel}.`;
     }
-    return props.openTimeLabel
-      ? `Kafe buka kembali ${props.openTimeLabel}. Belum ada slot jadwal yang tersedia saat ini.`
-      : 'Belum ada slot jadwal yang tersedia saat ini.';
+    return openSentence
+      ? `${openSentence}. Silakan pesan kembali saat kafe buka.`
+      : 'Silakan pesan kembali saat kafe buka.';
   }
   if (props.hasScheduledSlot && props.scheduledSlotLabel) {
-    return props.openTimeLabel
-      ? `Buka ${props.openTimeLabel}. Pesananmu sudah kami arahkan ke jadwal terdekat: ${props.scheduledSlotLabel}.`
+    return openSentence
+      ? `${openSentence}. Pesananmu sudah kami arahkan ke jadwal terdekat: ${props.scheduledSlotLabel}.`
       : `Pesananmu sudah kami arahkan ke jadwal terdekat: ${props.scheduledSlotLabel}.`;
   }
-  return props.openTimeLabel
-    ? `Kafe buka kembali ${props.openTimeLabel}. Belum ada slot jadwal yang tersedia saat ini.`
-    : 'Belum ada slot jadwal yang tersedia saat ini.';
+  return openSentence
+    ? `${openSentence}. Silakan pesan kembali saat kafe buka.`
+    : 'Silakan pesan kembali saat kafe buka.';
 });
 
 const primaryLabel = computed(() => {
@@ -62,7 +76,9 @@ const primaryLabel = computed(() => {
 });
 
 const secondaryLabel = computed(() => {
-  if (props.mode === 'just_opened') return 'Tetap sesuai jadwal';
+  if (props.mode === 'just_opened') {
+    return showScheduledOptions.value ? 'Tetap sesuai jadwal' : null;
+  }
   return props.hasScheduledSlot ? 'Pilih waktu lain' : null;
 });
 

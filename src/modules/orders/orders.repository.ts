@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  GoneException,
   Inject,
   Injectable,
   Logger,
@@ -11,7 +12,7 @@ import {
   Optional,
   UnauthorizedException,
 } from '@nestjs/common';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { and, desc, eq, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
 import { DRIZZLE_DB, DrizzleDb } from '../../database/database.module';
 import {
@@ -792,7 +793,18 @@ export class OrdersRepository implements OnModuleInit, OnModuleDestroy {
     // - ASAP: wajib buka saat ini
     // - Scheduled: boleh dipesan saat tutup, asalkan waktu slot yang dipilih jatuh pada jam buka kafe
     if (preorderProducts.length === 0) {
+      if (dto.deliveryTimingType === 'preorder') {
+        throw new BadRequestException(
+          'Tipe jadwal Pre-Order hanya dapat digunakan untuk pesanan produk Pre-Order (PO).',
+        );
+      }
       if (dto.deliveryTimingType === 'scheduled') {
+        const opsSettings = await this.operationsService.getOperationsSettings();
+        if (!opsSettings.storeOperations.allowScheduledOrders) {
+          throw new BadRequestException(
+            'Pesanan terjadwal saat ini sedang tidak tersedia. Silakan pesan langsung saat kafe buka.',
+          );
+        }
         if (!dto.deliverySlotStart) {
           throw new BadRequestException(
             'Slot waktu pemenuhan wajib dipilih untuk pesanan terjadwal.',
@@ -1048,6 +1060,21 @@ export class OrdersRepository implements OnModuleInit, OnModuleDestroy {
           );
         }
 
+        if (dto.deliveryTimingType !== 'preorder') {
+          throw new BadRequestException(
+            'Pesanan produk Pre-Order ber-batch wajib menggunakan tipe jadwal Pre-Order.',
+          );
+        }
+
+        if (dto.deliverySlotStart) {
+          const { dateStr: slotDateStr } = getLocalJakartaTime(new Date(dto.deliverySlotStart));
+          if (slotDateStr !== foundBatch.deliveryDate) {
+            throw new BadRequestException(
+              `Tanggal slot pengiriman (${slotDateStr}) harus sesuai dengan tanggal pengiriman batch Pre-Order (${foundBatch.deliveryDate}).`,
+            );
+          }
+        }
+
         matchedPoBatch = foundBatch;
       } else {
         // Fallback untuk PO tanpa batch spesifik (legacy rolling H-X)
@@ -1266,7 +1293,8 @@ export class OrdersRepository implements OnModuleInit, OnModuleDestroy {
                 'Batch Pre-Order tidak ditemukan atau sedang nonaktif.',
               );
             }
-            if (now < lockedBatch.orderOpensAt || now > lockedBatch.orderClosesAt) {
+            const txNow = new Date();
+            if (txNow < lockedBatch.orderOpensAt || txNow > lockedBatch.orderClosesAt) {
               throw new BadRequestException(
                 `Jendela pemesanan Pre-Order untuk batch '${lockedBatch.name}' tidak aktif.`,
               );
@@ -1702,12 +1730,12 @@ export class OrdersRepository implements OnModuleInit, OnModuleDestroy {
       // Lazy expiration sebelum mutasi status jika melewati payment_expires_at
       if (this.isOrderPaymentExpired(order, now)) {
         await this.expireOrderInTx(tx, order, now);
-        return { expired: true as const };
+        return { expired: true as const, orderNumber: order.orderNumber };
       }
 
-      if (dto.status === 'cancelled' && order.paymentStatus === 'paid' && actorRole === 'staff') {
+      if (dto.status === 'cancelled' && order.paymentStatus === 'paid' && actorRole !== 'owner') {
         throw new ForbiddenException(
-          'Hanya owner atau manager yang dapat membatalkan pesanan yang sudah lunas',
+          'Hanya owner yang dapat membatalkan pesanan yang sudah lunas',
         );
       }
 
@@ -1719,8 +1747,19 @@ export class OrdersRepository implements OnModuleInit, OnModuleDestroy {
       let actorCourierId: string | null = null;
       if (actorRole === 'courier') {
         actorCourierId = await this.resolveCourierIdForActor(actorUserId, tx);
+        if (!actorCourierId) {
+          throw new ForbiddenException('Profil kurir aktif tidak ditemukan untuk akun ini');
+        }
         if (delivery?.courierId && delivery.courierId !== actorCourierId) {
           throw new ForbiddenException('Pesanan ini sudah ditangani oleh kurir lain');
+        }
+        if (
+          dto.status === 'completed' &&
+          (!delivery?.courierId || delivery.courierId !== actorCourierId)
+        ) {
+          throw new ForbiddenException(
+            'Hanya kurir yang mengambil pesanan ini yang dapat menyelesaikannya',
+          );
         }
       }
 
@@ -1825,9 +1864,16 @@ export class OrdersRepository implements OnModuleInit, OnModuleDestroy {
           }
           updatePayload.paymentStatus = 'paid';
         }
-      } else if (dto.status === 'cancelled' && !order.cancelledAt) {
-        updatePayload.cancelledAt = now;
-        updatePayload.cancellationReason = dto.cancellationReason ?? 'Dibatalkan oleh admin kafe';
+      } else if (dto.status === 'cancelled') {
+        if (!order.cancelledAt) {
+          updatePayload.cancelledAt = now;
+          updatePayload.cancellationReason = dto.cancellationReason ?? 'Dibatalkan oleh admin kafe';
+        }
+        if (order.paymentStatus === 'paid') {
+          updatePayload.paymentStatus = 'refunded';
+        } else if (order.paymentStatus === 'pending') {
+          updatePayload.paymentStatus = 'unpaid';
+        }
       }
 
       await tx.update(orders).set(updatePayload).where(eq(orders.id, id));
@@ -1840,7 +1886,14 @@ export class OrdersRepository implements OnModuleInit, OnModuleDestroy {
             status: 'failed',
             updatedAt: now,
           })
-          .where(and(eq(payments.orderId, order.id), eq(payments.status, 'pending')));
+          .where(and(eq(payments.orderId, order.id), inArray(payments.status, ['pending', 'processing'])));
+        await tx
+          .update(payments)
+          .set({
+            status: 'refunded',
+            updatedAt: now,
+          })
+          .where(and(eq(payments.orderId, order.id), eq(payments.status, 'paid')));
       }
 
       await tx.insert(orderStatusHistories).values({
@@ -1966,7 +2019,7 @@ export class OrdersRepository implements OnModuleInit, OnModuleDestroy {
       paymentStatus: txResult.paymentStatus,
     });
 
-    return this.findOrderById(id);
+    return this.findOrderById(id, actor);
   }
 
   async submitPaymentProof(
@@ -2022,11 +2075,13 @@ export class OrdersRepository implements OnModuleInit, OnModuleDestroy {
         );
       }
 
-      if (!dto.paymentProofUrl) {
+      const snapshot = order.paymentMethodSnapshot as { requiresProof?: boolean } | null;
+      const requiresProof = snapshot?.requiresProof !== false;
+      if (requiresProof && !dto.paymentProofUrl) {
         throw new BadRequestException('Bukti pembayaran (gambar) wajib diunggah');
       }
 
-      const nextProofUrl = dto.paymentProofUrl;
+      const nextProofUrl = dto.paymentProofUrl ?? order.paymentProofUrl ?? null;
 
       await tx
         .update(orders)
@@ -2289,6 +2344,178 @@ export class OrdersRepository implements OnModuleInit, OnModuleDestroy {
           }
         : null,
       statusHistories: histories,
+    };
+  }
+
+  private getDeliveryPassSecret(): string {
+    const envSecret = process.env.AUTH_SECRET?.trim();
+    if (!envSecret) {
+      if (process.env.NODE_ENV === 'production') {
+        throw new Error(
+          'AUTH_SECRET wajib disetel pada environment production untuk menandatangani tautan pengantaran',
+        );
+      }
+      return 'sangray-dev-insecure-secret-change-in-prod:gosend-delivery-pass-v1';
+    }
+    return `${envSecret}:gosend-delivery-pass-v1`;
+  }
+
+  private signDeliveryPassToken(orderId: string, ttlSeconds = 6 * 3600): { token: string; expiresAt: string } {
+    const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
+    const payload = Buffer.from(JSON.stringify({ oid: orderId, exp })).toString('base64url');
+    const sig = createHmac('sha256', this.getDeliveryPassSecret())
+      .update(payload)
+      .digest('base64url');
+    return {
+      token: `${payload}.${sig}`,
+      expiresAt: new Date(exp * 1000).toISOString(),
+    };
+  }
+
+  private verifyDeliveryPassToken(token: string): { oid: string; exp: number } | null {
+    const parts = (token || '').trim().split('.');
+    if (parts.length !== 2) return null;
+    const [payload, providedSig] = parts;
+    if (!payload || !providedSig) return null;
+
+    const expectedSig = createHmac('sha256', this.getDeliveryPassSecret())
+      .update(payload)
+      .digest('base64url');
+    const a = Buffer.from(providedSig, 'utf8');
+    const b = Buffer.from(expectedSig, 'utf8');
+    if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+
+    try {
+      const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+        oid?: unknown;
+        exp?: unknown;
+      };
+      if (typeof parsed.oid !== 'string' || typeof parsed.exp !== 'number') return null;
+      if (!Number.isFinite(parsed.exp) || parsed.exp <= Math.floor(Date.now() / 1000)) {
+        return null;
+      }
+      return { oid: parsed.oid, exp: parsed.exp };
+    } catch {
+      return null;
+    }
+  }
+
+  async createDeliveryPassLink(orderId: string) {
+    const [order] = await this.db
+      .select({
+        id: orders.id,
+        orderType: orders.orderType,
+        status: orders.status,
+      })
+      .from(orders)
+      .where(eq(orders.id, orderId))
+      .limit(1);
+
+    if (!order) {
+      throw new NotFoundException('Pesanan tidak ditemukan');
+    }
+    if (order.orderType !== 'delivery') {
+      throw new BadRequestException('Tautan pengantaran hanya berlaku untuk pesanan delivery.');
+    }
+
+    const [delivery] = await this.db
+      .select({
+        deliveryType: deliveries.deliveryType,
+        pricingRuleSnapshot: deliveries.pricingRuleSnapshot,
+      })
+      .from(deliveries)
+      .where(eq(deliveries.orderId, order.id))
+      .limit(1);
+
+    const fulfillmentKind =
+      ((delivery?.pricingRuleSnapshot as { fulfillmentKind?: string } | null)?.fulfillmentKind) ??
+      null;
+    const isExternalDelivery = fulfillmentKind
+      ? fulfillmentKind === 'external_courier'
+      : delivery?.deliveryType === 'gosend_estimate';
+
+    if (!delivery || !isExternalDelivery) {
+      throw new BadRequestException(
+        'Tautan pengantaran hanya berlaku untuk pesanan kurir eksternal (GoSend/ojol).',
+      );
+    }
+    if (order.status === 'completed' || order.status === 'cancelled') {
+      throw new ConflictException('Pesanan sudah selesai atau dibatalkan.');
+    }
+    if (order.status !== 'ready' && order.status !== 'delivering') {
+      throw new ConflictException(
+        'Tautan pengantaran hanya dapat dibuat saat pesanan sudah Siap Antar (ready) atau Sedang Diantar (delivering).',
+      );
+    }
+
+    const { token, expiresAt } = this.signDeliveryPassToken(order.id);
+    return {
+      token,
+      path: `/antar/${token}`,
+      expiresAt,
+    };
+  }
+
+  async getPublicDeliveryPass(token: string) {
+    const verified = this.verifyDeliveryPassToken(token);
+    if (!verified) {
+      throw new GoneException('Tautan pengantaran sudah tidak berlaku atau kedaluwarsa.');
+    }
+
+    const [order] = await this.db
+      .select({
+        id: orders.id,
+        orderNumber: orders.orderNumber,
+        orderType: orders.orderType,
+        status: orders.status,
+        paymentStatus: orders.paymentStatus,
+        customerName: orders.customerName,
+        customerPhone: orders.customerPhone,
+        deliveryAddress: orders.deliveryAddress,
+        deliveryLatitude: orders.deliveryLatitude,
+        deliveryLongitude: orders.deliveryLongitude,
+        customerNote: orders.customerNote,
+      })
+      .from(orders)
+      .where(eq(orders.id, verified.oid))
+      .limit(1);
+
+    if (
+      !order ||
+      order.orderType !== 'delivery' ||
+      order.status === 'completed' ||
+      order.status === 'cancelled'
+    ) {
+      throw new GoneException(
+        'Pesanan ini sudah selesai atau dibatalkan. Tautan ditutup otomatis demi privasi pelanggan.',
+      );
+    }
+
+    const items = await this.db
+      .select({
+        quantity: orderItems.quantity,
+        productName: orderItems.productNameSnapshot,
+        variantName: orderItems.variantNameSnapshot,
+      })
+      .from(orderItems)
+      .where(eq(orderItems.orderId, order.id));
+
+    return {
+      orderNumber: order.orderNumber,
+      status: order.status,
+      isPaid: order.paymentStatus === 'paid',
+      customerName: order.customerName,
+      customerPhone: order.customerPhone,
+      deliveryAddress: order.deliveryAddress ?? null,
+      deliveryLatitude: order.deliveryLatitude ?? null,
+      deliveryLongitude: order.deliveryLongitude ?? null,
+      customerNote: order.customerNote ?? null,
+      items: items.map((item) => ({
+        quantity: item.quantity,
+        productName: item.productName,
+        variantName: item.variantName ?? null,
+      })),
+      expiresAt: new Date(verified.exp * 1000).toISOString(),
     };
   }
 }
