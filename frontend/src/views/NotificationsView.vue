@@ -144,7 +144,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="min-h-screen bg-[#F3F7F4] text-gray-900 pb-10">
+  <div class="min-h-screen bg-[#F3F7F4] text-gray-900 pb-28">
     <!-- 1. TOP HEADER BAR -->
     <header
       class="sticky top-0 z-40 px-4 py-3 bg-[#F3F7F4]/95 backdrop-blur-md border-b border-[#DFE7E1] flex items-center justify-between gap-3"
@@ -267,6 +267,16 @@ onUnmounted(() => {
       </section>
 
       <section
+        v-else-if="pushStatus === 'server_error'"
+        class="px-3.5 py-2.5 rounded-2xl bg-amber-50/90 border border-amber-200/80 text-xs text-amber-900"
+      >
+        <p class="font-bold">Layanan notifikasi push sedang mengalami gangguan sementara.</p>
+        <p class="text-[11px] text-amber-800 mt-0.5">
+          Anda tetap dapat memantau promo dan info pesanan langsung di halaman ini.
+        </p>
+      </section>
+
+      <section
         v-else-if="pushStatus === 'denied'"
         class="p-3 rounded-2xl bg-amber-50 border border-amber-200/80 text-[11px] text-amber-950 leading-relaxed"
       >
@@ -318,7 +328,7 @@ onUnmounted(() => {
         <button
           type="button"
           @click="notificationStore.syncGuestNotifications(true)"
-          class="px-4 py-2 rounded-full bg-rose-700 text-white text-[11px] font-bold hover:bg-rose-800 active:scale-95 transition-transform cursor-pointer"
+          class="min-h-[44px] px-4 py-2 rounded-full bg-rose-700 text-white text-[11px] font-bold inline-flex items-center justify-center hover:bg-rose-800 active:scale-95 transition-transform cursor-pointer"
         >
           Coba Lagi
         </button>

@@ -204,7 +204,7 @@ function handleConfirmClear() {
 </script>
 
 <template>
-  <div class="min-h-screen bg-[#F3F7F4] text-gray-900 font-sans pb-36 max-w-md mx-auto relative select-none">
+  <div class="min-h-screen bg-[#F3F7F4] text-gray-900 font-sans pb-36 max-w-md mx-auto relative">
     <!-- 1. TOP BAR V2 -->
     <AppHeader sticky />
 
@@ -484,9 +484,6 @@ function handleConfirmClear() {
                 <p class="text-[11px] text-gray-500 truncate">{{ businessProfile.outletAddress }}</p>
               </div>
             </div>
-            <span class="px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 text-[10px] font-bold shrink-0">
-              V2
-            </span>
           </div>
         </div>
       </section>
@@ -513,7 +510,7 @@ function handleConfirmClear() {
       <DrawerPortal>
         <DrawerOverlay class="fixed inset-0 z-50 bg-black/50 backdrop-blur-2xs transition-opacity duration-300" />
         <DrawerContent
-          class="fixed bottom-0 left-0 right-0 z-50 mx-auto max-w-md rounded-t-3xl bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl flex flex-col focus:outline-none max-h-[85vh] select-none"
+          class="fixed bottom-0 left-0 right-0 z-50 mx-auto max-w-md rounded-t-3xl bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl flex flex-col focus:outline-none max-h-[85vh]"
         >
           <div class="w-10 h-1 bg-gray-300 rounded-full mx-auto mb-3 shrink-0 cursor-grab active:cursor-grabbing" />
 
@@ -535,7 +532,7 @@ function handleConfirmClear() {
             <button
               type="button"
               @click="isPrivacyDrawerOpen = false"
-              class="h-8 w-8 rounded-full bg-gray-100 flex items-center justify-center text-gray-500 hover:bg-gray-200 active:scale-90 transition-transform cursor-pointer"
+              class="h-11 w-11 rounded-full bg-gray-100 flex items-center justify-center text-gray-500 hover:bg-gray-200 active:scale-90 transition-transform cursor-pointer shrink-0"
               aria-label="Tutup"
             >
               <X class="h-4 w-4" />
@@ -544,7 +541,7 @@ function handleConfirmClear() {
 
           <div class="space-y-3 text-xs text-gray-600 leading-relaxed">
             <p>
-              Sangray tidak mewajibkan pendaftaran akun atau login untuk pelanggan. Nama, nomor WhatsApp, alamat antar, dan catatan pesanan default Anda hanya disimpan di memori browser perangkat ini (<code class="font-mono text-[11px] text-[#0F3822]">localStorage</code>).
+              Sangray tidak mewajibkan pendaftaran akun atau login untuk pelanggan. Nama, nomor WhatsApp, alamat antar, dan patokan alamat untuk kurir Anda hanya disimpan di memori browser perangkat ini (<code class="font-mono text-[11px] text-[#0F3822]">localStorage</code>).
             </p>
             <p>
               Jika Anda menghapus cache/data browser atau berganti perangkat, data profil lokal ini akan terhapus. Pastikan selalu menyimpan nomor invoice dan token lacak setelah checkout.
@@ -566,7 +563,7 @@ function handleConfirmClear() {
       <DrawerPortal>
         <DrawerOverlay class="fixed inset-0 z-50 bg-black/50 backdrop-blur-2xs transition-opacity duration-300" />
         <DrawerContent
-          class="fixed bottom-0 left-0 right-0 z-50 mx-auto max-w-md rounded-t-3xl bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl flex flex-col focus:outline-none max-h-[85vh] select-none"
+          class="fixed bottom-0 left-0 right-0 z-50 mx-auto max-w-md rounded-t-3xl bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl flex flex-col focus:outline-none max-h-[85vh]"
         >
           <div class="w-10 h-1 bg-gray-300 rounded-full mx-auto mb-4 shrink-0 cursor-grab active:cursor-grabbing" />
 
@@ -631,7 +628,7 @@ function handleConfirmClear() {
             <button
               type="button"
               @click="isProfileEditorOpen = false"
-              class="h-8 w-8 rounded-full bg-gray-100 flex items-center justify-center text-gray-500 hover:bg-gray-200 active:scale-90 transition-transform cursor-pointer"
+              class="h-11 w-11 rounded-full bg-gray-100 flex items-center justify-center text-gray-500 hover:bg-gray-200 active:scale-90 transition-transform cursor-pointer shrink-0"
               aria-label="Tutup"
             >
               <X class="h-4 w-4" />

@@ -1,7 +1,20 @@
 # Changelog
 
 ## [Unreleased]
+### Ditambahkan
+- **Topik Khusus `/role-asisten mvp` & ADR-018 Cut-Line MVP v1.0 ([SKILL.md](file:///home/kangjessy/Documents/projects/sangray-app/.agents/skills/role-asisten/SKILL.md), [decisions.md](file:///home/kangjessy/Documents/projects/sangray-app/docs/decisions.md)):**
+  - Menambahkan `## Mode / Topik Khusus` (`mvp`) pada `role-asisten` untuk memandu diskusi *Scope Guardian* (awal proyek maupun audit *over-engineering* pra-rilis).
+  - Mencatat **ADR-018**: seluruh fitur inti *delivery/pickup* + **Promo & Voucher**, **Banner Beranda**, **Broadcast & Web Push**, dan **Dashboard Analytics** berstatus **ON** untuk MVP v1.0, sedangkan **Pre-Order**, **Pesanan Terjadwal** (default), dan **COD/Tunai** dibekukan (**OFF**).
+
 ### Diperbaiki
+- **Pemolesan P3 (Batch 6B) — Konsistensi Label Beranda/Menu & Throttle Focus Banner ([MenuView.vue](file:///home/kangjessy/Documents/projects/sangray-app/frontend/src/views/MenuView.vue), [HomeView.vue](file:///home/kangjessy/Documents/projects/sangray-app/frontend/src/views/HomeView.vue), [HomeBannerCarousel.vue](file:///home/kangjessy/Documents/projects/sangray-app/frontend/src/components/HomeBannerCarousel.vue)):**
+  - Menyeragamkan label `FloatingCartBar` di `MenuView.vue` menjadi `Checkout` agar konsisten dengan Beranda.
+  - Mengubah judul seksi promo di `HomeView.vue` menjadi `Promo & Voucher`.
+  - Menambahkan throttle `15 detik` pada listener `window.focus` di `HomeBannerCarousel.vue` agar tidak melakukan refetch berulang saat user berpindah tab cepat.
+- **Pemolesan P3 (Batch 6A) — Polish UX Mobile `/pembayaran/:id`, `/notifikasi`, & `/akun` ([PaymentView.vue](file:///home/kangjessy/Documents/projects/sangray-app/frontend/src/views/PaymentView.vue), [NotificationsView.vue](file:///home/kangjessy/Documents/projects/sangray-app/frontend/src/views/NotificationsView.vue), [AccountView.vue](file:///home/kangjessy/Documents/projects/sangray-app/frontend/src/views/AccountView.vue)):**
+  - Menghapus `select-none` global di `PaymentView.vue`, menambahkan `select-text` pada nomor pesanan, dan menambahkan `handleBack()` yang menghormati `history.state.back` ke `/pesanan` atau `/tracking`.
+  - Menambahkan `pb-28` di `NotificationsView.vue` agar kartu terbawah tidak tertutup `FloatingOrderBar`, menampilkan pesan status push `server_error`, dan memperbesar tombol `"Coba Lagi"` ke `min-h-[44px]`.
+  - Menghapus `select-none` & badge internal `"V2"` di `AccountView.vue`, memperbarui copy privasi ke `"patokan alamat untuk kurir"`, dan memperbesar tombol close drawer ke `h-11 w-11`.
 - **Pemolesan P2 (Batch 5C) — `maxlength` Form Produk, Lock Mutasi Promo, & Pembersihan Copy Hapus Promo ([ProductIdentitySection.vue](file:///home/kangjessy/Documents/projects/sangray-app/frontend/src/components/admin/product-form/ProductIdentitySection.vue), [useAdminPromos.ts](file:///home/kangjessy/Documents/projects/sangray-app/frontend/src/composables/useAdminPromos.ts), [AdminPromoDeleteSheet.vue](file:///home/kangjessy/Documents/projects/sangray-app/frontend/src/components/admin/promos/AdminPromoDeleteSheet.vue)):**
   - Menambahkan atribut `maxlength` (`150` nama, `180` slug, `1000` nutrisi, `2000` deskripsi) pada `ProductIdentitySection.vue` selaras skema DTO backend.
   - Menambahkan *mutual exclusion* lock antar aksi `handleToggleActive`, `savePromo`, dan `deletePromo` di `useAdminPromos.ts`.

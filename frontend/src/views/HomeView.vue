@@ -596,7 +596,7 @@ function handleCheckout() {
       <div class="flex items-center justify-between mb-2">
         <div class="flex items-center gap-1.5">
           <Ticket class="h-4 w-4 text-[#0F3822]" />
-          <h2 class="text-xs font-black text-gray-900 tracking-tight">Voucher Tersedia</h2>
+          <h2 class="text-xs font-black text-gray-900 tracking-tight">Promo &amp; Voucher</h2>
         </div>
         <button
           type="button"

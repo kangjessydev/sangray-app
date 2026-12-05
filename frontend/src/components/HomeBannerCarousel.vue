@@ -188,7 +188,17 @@ function handleReducedMotionChange(event: MediaQueryListEvent) {
   }
 }
 
+const FOCUS_REFRESH_THROTTLE_MS = 15_000;
+let lastBannerRefreshAt = 0;
+
+function handleWindowFocus() {
+  if (Date.now() - lastBannerRefreshAt < FOCUS_REFRESH_THROTTLE_MS) return;
+  lastBannerRefreshAt = Date.now();
+  void refreshBanners();
+}
+
 onMounted(() => {
+  lastBannerRefreshAt = Date.now();
   void refreshBanners();
   if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
     motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -196,7 +206,7 @@ onMounted(() => {
     motionQuery.addEventListener('change', handleReducedMotionChange);
   }
   window.addEventListener(V2_PROMOS_UPDATED_EVENT, refreshBanners);
-  window.addEventListener('focus', refreshBanners);
+  window.addEventListener('focus', handleWindowFocus);
   startAutoAdvance();
 });
 
@@ -209,7 +219,7 @@ onUnmounted(() => {
     motionQuery.removeEventListener('change', handleReducedMotionChange);
   }
   window.removeEventListener(V2_PROMOS_UPDATED_EVENT, refreshBanners);
-  window.removeEventListener('focus', refreshBanners);
+  window.removeEventListener('focus', handleWindowFocus);
 });
 </script>
 

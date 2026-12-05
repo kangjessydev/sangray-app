@@ -145,6 +145,20 @@ Dokumen ini mencatat keputusan arsitektur, pilihan stack, dan trade-off yang dis
   3. **UX Bukti Pembayaran QRIS Opsional:** `gopay_qris` menggunakan `requires_proof = false` (tombol utama *"Saya Sudah Bayar"* tetap aktif tanpa wajib unggah bukti), tetapi area unggah bukti tetap ditampilkan secara eksplisit berlabel **`(Opsional)`** disertai microcopy penenang & estimasi verifikasi kasir, serta tetap dapat disusulkan dari halaman pelacakan selama status masih menunggu verifikasi.
 - **Alternatif yang ditolak:** Mempertahankan COD/Tunai maks Rp 50.000, membangun *split payment* COD + QRIS, dan melakukan migrasi skema multi-kurir sebelum armada > 1 kurir dibutuhkan.
 
+## ADR-018: Cut-Line MVP v1.0 Sangray Kopi & Culture & Topik `/role-asisten mvp` (2026-12-05) - disepakati user
+- **Konteks:** Setelah audit 4 gelombang dan perbaikan P0/P1/P2/P3 selesai, dilakukan sesi penentuan batas rilis pertama (*MVP Cut-Line*) dengan prinsip *"GoFood versi simpel untuk Sangray Kopi & Culture — stabil, bebas error saat dipakai, bebas data ngaco, dan tampilan User vs Admin 100% sinkron"*.
+- **Keputusan (disepakati user 2026-12-05):**
+  1. **Topik Khusus `/role-asisten mvp`:** Pembahasan MVP dijadikan Mode/Topik Khusus pada `role-asisten` (`.agents/skills/role-asisten/SKILL.md`), bukan peran baru di `roster.md`, karena sifatnya diskusi *scope guardian* bersama user.
+  2. **Fitur Wajib ON di MVP v1.0:**
+     - **Alur Pesan & Pengantaran Inti:** Katalog menu & varian/addon, Guest Checkout (Delivery Kurir Internal / GoSend & Ambil Sendiri), Full Cashless (QRIS & Transfer Bank + Upload Bukti), Lacak Pesanan real-time & Invoice PDF, Dashboard & Order Admin + Alarm Kasir, serta Kurir Kafe + Delivery Pass.
+     - **Promo & Voucher:** Tetap ON (termasuk filter cashless & validasi tanggal WIB).
+     - **Banner Kampanye Beranda:** Tetap ON (dinamis dari Admin).
+     - **Broadcast & Web Push Notifikasi:** Wajib ON (dengan konfirmasi kirim & konfigurasi VAPID produksi aktif).
+     - **Dashboard Analytics:** Tetap ON (read-only ringkasan omzet, tren, & top menu).
+  3. **Non-Goals / Dibekukan (OFF) di MVP v1.0:** Pre-Order (PO), Pesanan Terjadwal (default OFF), dan COD / Pembayaran Tunai (ADR-017).
+  4. **Guardrail Pra-Go-Live:** Wajib membersihkan data testing, mengisi data master riil outlet (menu, QRIS, rekening, koordinat, ongkir, jam buka, VAPID), dan melakukan *Dry-Run* 4 skenario nyata di HP Pelanggan + Admin + Kurir sebelum dibuka ke pelanggan.
+- **Alternatif yang ditolak:** Membuat peran terpisah `role-mvp` di roster atau menunda Promo/Voucher, Banner, Broadcast/Push, dan Analytics keluar dari v1.0.
+
 
 
 

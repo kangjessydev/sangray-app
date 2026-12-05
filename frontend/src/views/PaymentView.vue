@@ -1121,6 +1121,19 @@ onMounted(() => {
   document.addEventListener('visibilitychange', handleVisibilitySync);
 });
 
+function handleBack(): void {
+  const backTarget =
+    typeof window !== 'undefined' ? (window.history.state as { back?: unknown } | null)?.back : null;
+  if (
+    typeof backTarget === 'string' &&
+    (backTarget.startsWith('/pesanan') || backTarget.startsWith('/tracking'))
+  ) {
+    router.back();
+    return;
+  }
+  void router.push('/');
+}
+
 onUnmounted(() => {
   closePaymentStream();
   stopCountdown();
@@ -1134,14 +1147,14 @@ onUnmounted(() => {
 
 <template>
   <div
-    class="min-h-screen bg-[#F3F7F4] text-gray-900 font-sans max-w-md mx-auto relative select-none"
+    class="min-h-screen bg-[#F3F7F4] text-gray-900 font-sans max-w-md mx-auto relative"
     :class="order && !isExpired ? 'pb-28' : 'pb-6'"
   >
     <!-- 1. TOPBAR MENYATU -->
     <header class="sticky top-0 z-30 bg-[#F3F7F4]/95 backdrop-blur-md border-b border-[#DFE7E1] px-4 py-3 flex items-center gap-3">
       <button
         type="button"
-        @click="router.push('/')"
+        @click="handleBack"
         aria-label="Kembali ke beranda"
         class="h-9 w-9 rounded-full bg-white border border-gray-200/90 flex items-center justify-center text-gray-800 hover:bg-gray-50 active:scale-95 transition-[background-color,transform] cursor-pointer shrink-0 shadow-2xs"
       >
@@ -1159,7 +1172,7 @@ onUnmounted(() => {
 
       <span
         v-if="order"
-        class="px-2.5 py-1 rounded-full bg-white border border-gray-200 text-[11px] font-mono font-bold text-gray-800 tabular-nums shrink-0"
+        class="px-2.5 py-1 rounded-full bg-white border border-gray-200 text-[11px] font-mono font-bold text-gray-800 tabular-nums shrink-0 select-text"
       >
         #{{ order.orderNumber }}
       </span>

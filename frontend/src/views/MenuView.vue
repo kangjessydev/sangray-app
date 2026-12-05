@@ -220,7 +220,7 @@ const {
       :count="cartCount"
       :item-name="activeCartItemName"
       :item-detail="activeCartItemDetail"
-      button-text="Pesanan"
+      button-text="Checkout"
       @checkout="handleCheckout"
     />
 
