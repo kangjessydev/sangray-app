@@ -33,6 +33,21 @@ export function getAdminOrderStatusText(status: string | undefined): string {
   }
 }
 
+export function getAdminOrderHistoryStatusText(
+  newStatus: string | undefined,
+  note?: string | null,
+): string {
+  const cleanStatus = (newStatus || '').toLowerCase();
+  const cleanNote = (note || '').toLowerCase();
+  if (
+    cleanStatus === 'awaiting_payment' &&
+    (cleanNote.includes('mengonfirmasi pembayaran') || cleanNote.includes('menunggu verifikasi'))
+  ) {
+    return 'Menunggu Verifikasi';
+  }
+  return getAdminOrderStatusText(newStatus);
+}
+
 export function getAdminOrderStatusBadgeClass(status: string | undefined): string {
   switch ((status || '').toLowerCase()) {
     case 'awaiting_payment':

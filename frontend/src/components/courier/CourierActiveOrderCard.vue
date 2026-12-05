@@ -299,7 +299,7 @@ const emit = defineEmits<{
           LUNAS • {{ getAdminPaymentMethodText(order.paymentMethodCodeSnapshot) }} ({{ formatRupiah(order.totalAmount) }})
         </p>
         <p class="text-[11px] text-emerald-900/75 leading-snug">
-          Jangan tagih uang ke pelanggan (Sudah Terverifikasi Kasir)
+          Pembayaran sudah terverifikasi kasir — langsung serahkan ke penerima
         </p>
       </div>
     </div>

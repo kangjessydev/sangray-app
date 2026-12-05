@@ -23,7 +23,7 @@ import { useAdminOrderDetail } from '@/composables/useAdminOrderDetail';
 import StaffPageHeader from '@/components/StaffPageHeader.vue';
 import {
   formatCancellationReason,
-  getAdminOrderStatusText,
+  getAdminOrderHistoryStatusText,
 } from '@/utils/adminOrderHelpers';
 
 const {
@@ -229,7 +229,7 @@ const {
             <div v-for="hist in order.statusHistories" :key="hist.id" class="relative">
               <div class="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full bg-[#0F3822] ring-4 ring-white" />
               <div class="flex items-center justify-between gap-2">
-                <span class="text-xs font-bold text-gray-900">{{ getAdminOrderStatusText(hist.newStatus) }}</span>
+                <span class="text-xs font-bold text-gray-900">{{ getAdminOrderHistoryStatusText(hist.newStatus, hist.note) }}</span>
                 <span class="text-[10px] text-gray-400 tabular-nums">{{ formatDate(hist.createdAt) }}</span>
               </div>
               <p v-if="hist.note" class="text-[11px] text-gray-500 mt-0.5">{{ hist.note }}</p>

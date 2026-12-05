@@ -510,8 +510,14 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <div class="relative w-full h-52 rounded-2xl overflow-hidden border border-[#E2ECE5] bg-[#F0F5F2]">
-            <div ref="mapContainerRef" class="w-full h-full z-0" />
+          <div
+            data-vaul-no-drag
+            @pointerdown.stop
+            @touchstart.stop
+            @mousedown.stop
+            class="relative w-full h-52 rounded-2xl overflow-hidden border border-[#E2ECE5] bg-[#F0F5F2] touch-none"
+          >
+            <div ref="mapContainerRef" data-vaul-no-drag class="w-full h-full z-0 touch-none" />
 
             <!-- Center Pin Overlay -->
             <div class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center pb-7">

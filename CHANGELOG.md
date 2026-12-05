@@ -7,6 +7,11 @@
   - Mencatat **ADR-018**: seluruh fitur inti *delivery/pickup* + **Promo & Voucher**, **Banner Beranda**, **Broadcast & Web Push**, dan **Dashboard Analytics** berstatus **ON** untuk MVP v1.0, sedangkan **Pre-Order**, **Pesanan Terjadwal** (default), dan **COD/Tunai** dibekukan (**OFF**).
 
 ### Diperbaiki
+- **Label Riwayat Status Verifikasi & Copy Cashless Kurir ([adminOrderHelpers.ts](file:///home/kangjessy/Documents/projects/sangray-app/frontend/src/utils/adminOrderHelpers.ts), [AdminOrderDetailView.vue](file:///home/kangjessy/Documents/projects/sangray-app/frontend/src/views/AdminOrderDetailView.vue), [CourierActiveOrderCard.vue](file:///home/kangjessy/Documents/projects/sangray-app/frontend/src/components/courier/CourierActiveOrderCard.vue)):**
+  - Menambahkan `getAdminOrderHistoryStatusText()` agar entri riwayat pasca-konfirmasi pembayaran pelanggan tampil sebagai `Menunggu Verifikasi` (tidak lagi `Menunggu Bayar` ganda).
+  - Mengganti copy legacy era COD di kartu kurir menjadi `Pembayaran sudah terverifikasi kasir — langsung serahkan ke penerima`.
+- **Isolasi Drag Peta vs BottomSheet ([AddressMapSheet.vue](file:///home/kangjessy/Documents/projects/sangray-app/frontend/src/components/AddressMapSheet.vue)):**
+  - Menambahkan `data-vaul-no-drag`, `touch-none`, serta `@pointerdown.stop`, `@touchstart.stop`, dan `@mousedown.stop` pada kontainer peta Leaflet agar menggeser peta tidak ikut menyeret `BottomSheet` (`vaul-vue`).
 - **Pemolesan P3 (Batch 6B) — Konsistensi Label Beranda/Menu & Throttle Focus Banner ([MenuView.vue](file:///home/kangjessy/Documents/projects/sangray-app/frontend/src/views/MenuView.vue), [HomeView.vue](file:///home/kangjessy/Documents/projects/sangray-app/frontend/src/views/HomeView.vue), [HomeBannerCarousel.vue](file:///home/kangjessy/Documents/projects/sangray-app/frontend/src/components/HomeBannerCarousel.vue)):**
   - Menyeragamkan label `FloatingCartBar` di `MenuView.vue` menjadi `Checkout` agar konsisten dengan Beranda.
   - Mengubah judul seksi promo di `HomeView.vue` menjadi `Promo & Voucher`.
