@@ -36,9 +36,33 @@ export const useToastStore = defineStore('toast', () => {
   }
 
   function show(options: ShowToastOptions) {
-    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const defaultDuration = options.variant === 'undo' ? 4500 : options.variant === 'error' ? 3800 : 2800;
     const duration = options.duration ?? defaultDuration;
+    const incomingDescription = options.description ?? '';
+
+    // Deduplikasi toast identik agar burst request gagal tidak saling gusur
+    const existing = toasts.value.find(
+      (t) =>
+        t.variant === options.variant &&
+        t.title === options.title &&
+        (t.description ?? '') === incomingDescription,
+    );
+    if (existing) {
+      const existingTimer = timers.get(existing.id);
+      if (existingTimer) {
+        window.clearTimeout(existingTimer);
+        timers.delete(existing.id);
+      }
+      if (duration > 0) {
+        const timer = window.setTimeout(() => {
+          dismiss(existing.id);
+        }, duration);
+        timers.set(existing.id, timer);
+      }
+      return existing.id;
+    }
+
+    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
     // Batasi maksimal 2 toast agar tidak menghalangi area atas layar
     if (toasts.value.length >= 2) {

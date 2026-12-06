@@ -119,12 +119,11 @@ export const useAuthStore = defineStore('auth', () => {
         const statusCode = err instanceof ApiError ? err.statusCode : 0;
         if (statusCode === 401 || statusCode === 403) {
           clearSession(true);
-        } else {
-          // Jangan menyisakan state sesi stale jika gagal validasi; biarkan percobaan ulang pada navigasi berikutnya
-          adminUser.value = null;
-          isHydrated.value = false;
+          return false;
         }
-        return false;
+        // Gangguan offline / 5xx: pertahankan sesi aktif agar staf tidak mengalami false-logout
+        isHydrated.value = false;
+        return Boolean(adminUser.value);
       } finally {
         loading.value = false;
         inFlightHydration = null;

@@ -159,6 +159,19 @@ Dokumen ini mencatat keputusan arsitektur, pilihan stack, dan trade-off yang dis
   4. **Guardrail Pra-Go-Live:** Wajib membersihkan data testing, mengisi data master riil outlet (menu, QRIS, rekening, koordinat, ongkir, jam buka, VAPID), dan melakukan *Dry-Run* 4 skenario nyata di HP Pelanggan + Admin + Kurir sebelum dibuka ke pelanggan.
 - **Alternatif yang ditolak:** Membuat peran terpisah `role-mvp` di roster atau menunda Promo/Voucher, Banner, Broadcast/Push, dan Analytics keluar dari v1.0.
 
+## ADR-019: Standar Penanganan Gangguan Mobile & Error UI Seragam (2026-12-06) - disepakati user
+- **Konteks & Riset:** Berdasarkan audit pola error di 15+ halaman serta riset **Material Design 3**, **Apple HIG**, dan **Nielsen Norman Group (NN/g)**, disepakati standar tunggal penanganan gangguan jaringan/server/sesi di mobile agar tidak memblokir layar dengan modal, tidak membiarkan *infinite loading*, dan tidak memakai jargon teknis.
+- **Keputusan (disetujui user 2026-12-06):**
+  1. **5 Pola Baku Gangguan Mobile:**
+     - **Offline (`navigator.onLine === false` / `statusCode === 0`):** `GlobalOfflineBanner` persisten di `App.vue`, data lama tetap tampil, hilang otomatis saat online.
+     - **Gagal Refresh (data lama sudah tampil):** `InlineErrorBanner` non-destruktif (`role="alert"`) + tombol `Coba Lagi`, **dilarang** menghapus data yang sudah tampil.
+     - **Gagal Muat Awal (layar kosong, 5xx / timeout 15 dtk):** Skeleton otomatis diganti `ErrorStateCard` (`role="alert"`) + 1 tombol primer `Coba Lagi` (`min-h-[44px]`).
+     - **Gagal Aksi Tombol / Form:** Cukup 1 Toast atau 1 Inline Error di dekat form (**dilarang double error**), input user tetap terjaga.
+     - **Sesi Berakhir (`401`) & Terminal (`404`/`410`):** `401` redirect ke `/login` + 1 Toast *"Sesi Anda berakhir, silakan masuk kembali"*; `404`/`410` tampilkan `ErrorStateCard` tanpa tombol `Coba Lagi`. Error `500`/offline saat cek sesi **tidak boleh** me-logout paksa staf (*anti false-logout*).
+  2. **Ikon & Bahasa Non-Teknis:** Gunakan ikon ringkas (`WifiOff`, `CloudOff`, `SearchX`) dengan bahasa sehari-hari; dilarang menampilkan jargon teknis (*Error 500*, *Failed to fetch*, dsb.) ke pengguna.
+- **Alternatif yang ditolak:** Menggunakan modal dialog untuk error jaringan, membiarkan *skeleton* berputar tanpa batas waktu, atau membiarkan tiap halaman membuat komponen error ad-hoc.
+
+
 
 
 

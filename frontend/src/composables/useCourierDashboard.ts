@@ -7,6 +7,7 @@ import {
 } from '@/composables/useAdminOrderStream';
 import { useAuthStore } from '@/stores/auth';
 import { useToastStore } from '@/stores/toast';
+import { classifyApiError, type ClassifiedError } from '@/utils/apiErrorClassifier';
 import {
   getOrderDeliveryType,
   isPayOnFulfillmentOrder,
@@ -70,13 +71,13 @@ export function getCourierStatusBadge(status: string) {
   switch (status) {
     case 'delivering':
       return {
-        label: 'Di Jalan',
+        label: 'Sedang Diantar',
         badge: 'bg-amber-100 text-amber-900 border border-amber-200',
         border: 'border-l-4 border-l-amber-500',
       };
     case 'ready':
       return {
-        label: 'Siap Antar',
+        label: 'Siap Diantar',
         badge: 'bg-emerald-100 text-[#0F3822] border border-emerald-200',
         border: 'border-l-4 border-l-emerald-600',
       };
@@ -107,7 +108,7 @@ export function useCourierDashboard() {
   const allCourierOrders = ref<any[]>([]);
   const loading = ref(false);
   const isFetching = ref(false);
-  const fetchError = ref<string | null>(null);
+  const fetchError = ref<ClassifiedError | null>(null);
   const actionLoading = ref<string | null>(null);
   const showPreparingOrders = ref(false);
   const expandedItemsMap = ref<Record<string, boolean>>({});
@@ -116,6 +117,7 @@ export function useCourierDashboard() {
   let unsubscribeAdminStream: (() => void) | null = null;
   let courierAbortController: AbortController | null = null;
   let pollingStoppedDueToAuth = false;
+  let pendingSilentRefetch = false;
 
   function stopPolling() {
     if (autoRefreshTimer !== null) {
@@ -141,8 +143,6 @@ export function useCourierDashboard() {
 
   const isCourierOnline = ref(initialDeliveryOps.isCafeCourierOnline);
   const courierOfflineReason = ref(initialDeliveryOps.cafeCourierOfflineReason?.trim() || '');
-  const activeDeliverySlots = ref<string[]>(initialDeliveryOps.courierActiveSlots);
-  const courierMaxDistanceKm = ref<number>(initialDeliveryOps.courierMaxDistanceKm);
   const soundEnabled = ref(initialNotifSettings.courierSoundEnabled);
 
   function syncOperationalSettings() {
@@ -150,22 +150,10 @@ export function useCourierDashboard() {
     const notifSettings = loadNotificationSettings();
     isCourierOnline.value = deliveryOps.isCafeCourierOnline;
     courierOfflineReason.value = deliveryOps.cafeCourierOfflineReason?.trim() || '';
-    activeDeliverySlots.value = deliveryOps.courierActiveSlots;
-    courierMaxDistanceKm.value = deliveryOps.courierMaxDistanceKm;
     soundEnabled.value = notifSettings.courierSoundEnabled;
   }
 
   let unsubscribeOperationalSettings: (() => void) | null = null;
-
-  const activeSlotSummaryLabel = computed(() => {
-    if (activeDeliverySlots.value.length === 0) return 'Belum ada slot aktif';
-    const hasInstant = activeDeliverySlots.value.includes('instant');
-    const otherCount = activeDeliverySlots.value.filter((s) => s !== 'instant').length;
-    if (hasInstant && otherCount === 0) return 'Instan (15–25 mnt)';
-    if (hasInstant) return `Instan + ${otherCount} Slot`;
-    if (otherCount === 1) return `${activeDeliverySlots.value[0]} WIB`;
-    return `${otherCount} Slot Aktif`;
-  });
 
   let hasInitializedReadyIds = false;
   const knownReadyOrderIds = new Set<string>();
@@ -195,11 +183,11 @@ export function useCourierDashboard() {
       const title = newlyReady.length === 1
         ? `Pesanan ${first.orderNumber} Siap Diantar!`
         : `${newlyReady.length} Pesanan Baru Siap Diantar!`;
-      toastStore.success(title, `${first.customerName} • Segera ambil di meja pick-up.`);
+      toastStore.success(title, `${first.customerName} • Segera ambil di dapur.`);
       if ('Notification' in window && Notification.permission === 'granted') {
         try {
           new Notification(title, {
-            body: `${first.customerName} — ${first.deliveryAddress || 'Cek detail di Mode Kurir'}`,
+            body: `${first.customerName} — ${first.deliveryAddress || 'Cek detail di halaman Kurir Kafe'}`,
           });
         } catch {
           // Fallback jika environment tidak mendukung constructor Notification langsung
@@ -233,12 +221,17 @@ export function useCourierDashboard() {
       return;
     }
 
-    if (silent && (isFetching.value || pollingStoppedDueToAuth)) {
+    if (silent && pollingStoppedDueToAuth) {
+      return;
+    }
+    if (silent && isFetching.value) {
+      pendingSilentRefetch = true;
       return;
     }
 
     if (!silent) {
       pollingStoppedDueToAuth = false;
+      pendingSilentRefetch = false;
       courierAbortController?.abort();
       loading.value = true;
       fetchError.value = null;
@@ -256,6 +249,19 @@ export function useCourierDashboard() {
       const deliveryOrders = (allOrders || []).filter(isValidCafeCourierOrder);
       allCourierOrders.value = deliveryOrders;
       fetchError.value = null;
+
+      if (isCompleteSheetOpen.value && selectedOrderForComplete.value) {
+        const latest = deliveryOrders.find((o) => o.id === selectedOrderForComplete.value.id);
+        if (!latest || latest.status !== 'delivering') {
+          isCompleteSheetOpen.value = false;
+          selectedOrderForComplete.value = null;
+          toastStore.error(
+            'Status pesanan berubah',
+            'Pesanan ini sudah tidak dalam status Sedang Diantar.',
+          );
+        }
+      }
+
       notifyNewReadyOrders(deliveryOrders);
     } catch (err: unknown) {
       if (isAbortError(err)) return;
@@ -264,18 +270,16 @@ export function useCourierDashboard() {
         stopPolling();
         return;
       }
-      const errMsg =
-        err instanceof Error ? err.message : 'Gagal memuat daftar tugas kurir dari server.';
-      if (!silent) {
-        fetchError.value = errMsg;
-        allCourierOrders.value = [];
-        toastStore.error('Gagal memuat tugas kurir', errMsg);
-      }
+      fetchError.value = classifyApiError(err);
     } finally {
       if (courierAbortController === controller) {
         courierAbortController = null;
         isFetching.value = false;
         if (!silent) loading.value = false;
+        if (pendingSilentRefetch && !pollingStoppedDueToAuth && authStore.isAuthenticated) {
+          pendingSilentRefetch = false;
+          void fetchCourierOrders(true);
+        }
       }
     }
   }
@@ -320,24 +324,6 @@ export function useCourierDashboard() {
   const deliveringCount = computed(
     () => readyAndDeliveringOrders.value.filter((o) => o.status === 'delivering').length,
   );
-  const codSummary = computed(() => {
-    const codOrders = readyAndDeliveringOrders.value.filter((o) => needsCodCollection(o));
-    const total = codOrders.reduce((sum, o) => sum + toSafeNumber(o.totalAmount), 0);
-    return { count: codOrders.length, total };
-  });
-
-  function formatCompactRupiah(amount: number): string {
-    const safeAmount = toSafeNumber(amount);
-    if (safeAmount <= 0) return 'Rp 0';
-    if (safeAmount >= 1_000_000) {
-      const jt = (safeAmount / 1_000_000).toFixed(1).replace(/\.0$/, '');
-      return `Rp ${jt}jt`;
-    }
-    if (safeAmount >= 1_000) {
-      return `Rp ${Math.round(safeAmount / 1_000)}k`;
-    }
-    return formatRupiah(safeAmount);
-  }
 
   function toggleExpandItems(orderId: string) {
     expandedItemsMap.value[orderId] = !expandedItemsMap.value[orderId];
@@ -353,7 +339,7 @@ export function useCourierDashboard() {
     if (!authStore.isAuthenticated) {
       toastStore.error(
         'Sesi berakhir',
-        'Silakan login kembali untuk memperbarui status pengantaran.',
+        'Silakan masuk kembali untuk memperbarui status pengantaran.',
       );
       return;
     }
@@ -372,7 +358,7 @@ export function useCourierDashboard() {
           body: JSON.stringify(payload),
         },
       );
-      await fetchCourierOrders();
+      await fetchCourierOrders(true);
 
       const updatedOrder = allCourierOrders.value.find((o) => o.id === orderId) ?? targetSnapshot;
       const resolvedStatus = serverUpdated?.status ?? updatedOrder?.status ?? newStatus;
@@ -388,7 +374,7 @@ export function useCourierDashboard() {
       }
 
       if (newStatus === 'delivering') {
-        toastStore.success('Pengantaran dimulai', 'Status diperbarui ke Di Jalan.');
+        toastStore.success('Pengantaran dimulai', 'Status pesanan kini Sedang Diantar.');
       } else if (newStatus === 'completed') {
         isCompleteSheetOpen.value = false;
         selectedOrderForComplete.value = null;
@@ -400,24 +386,39 @@ export function useCourierDashboard() {
         stopPolling();
         return;
       }
-      toastStore.error(
-        'Gagal memperbarui status',
-        err instanceof Error ? err.message : 'Silakan coba lagi.',
-      );
+      if (err instanceof ApiError && (err.statusCode === 409 || err.statusCode === 403)) {
+        isCompleteSheetOpen.value = false;
+        selectedOrderForComplete.value = null;
+      }
+      void fetchCourierOrders(true);
+      toastStore.error('Gagal memperbarui status', classifyApiError(err).message);
     } finally {
       actionLoading.value = null;
     }
   }
 
   function openGoogleMaps(o: any) {
-    if (o.deliveryLatitude && o.deliveryLongitude) {
+    const lat = Number(o.deliveryLatitude);
+    const lng = Number(o.deliveryLongitude);
+    const hasValidCoords =
+      o.deliveryLatitude != null &&
+      o.deliveryLongitude != null &&
+      Number.isFinite(lat) &&
+      Number.isFinite(lng) &&
+      !(lat === 0 && lng === 0);
+
+    if (hasValidCoords) {
       window.open(
-        `https://www.google.com/maps/dir/?api=1&destination=${o.deliveryLatitude},${o.deliveryLongitude}`,
+        `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`,
         '_blank',
         'noopener,noreferrer',
       );
     } else {
       const { address } = parseDeliveryAddress(o.deliveryAddress);
+      if (!address.trim()) {
+        toastStore.error('Alamat tujuan tidak tersedia');
+        return;
+      }
       window.open(
         `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`,
         '_blank',
@@ -428,7 +429,8 @@ export function useCourierDashboard() {
 
   function callCustomer(phone?: string) {
     const clean = (phone || '').replace(/[^0-9+]/g, '');
-    if (!clean) {
+    const digits = clean.replace(/[^0-9]/g, '');
+    if (digits.length < 6) {
       toastStore.error('Nomor telepon tidak tersedia');
       return;
     }
@@ -449,6 +451,11 @@ export function useCourierDashboard() {
   }
 
   function triggerWaModal(order: any) {
+    const digits = (order?.customerPhone || '').replace(/[^0-9]/g, '');
+    if (digits.length < 6) {
+      toastStore.error('Nomor WhatsApp tidak tersedia');
+      return;
+    }
     selectedOrderForWa.value = order;
     isWaSheetOpen.value = true;
   }
@@ -456,11 +463,13 @@ export function useCourierDashboard() {
   function sendWhatsApp(templateText: string) {
     if (!selectedOrderForWa.value) return;
     let clean = (selectedOrderForWa.value.customerPhone || '').replace(/[^0-9]/g, '');
-    if (!clean) {
+    if (clean.length < 6) {
       toastStore.error('Nomor WhatsApp tidak tersedia');
       return;
     }
-    if (clean.startsWith('0')) clean = '62' + clean.slice(1);
+    if (clean.startsWith('0062')) clean = clean.slice(2);
+    else if (clean.startsWith('0')) clean = '62' + clean.slice(1);
+    else if (clean.startsWith('8')) clean = '62' + clean;
     window.open(
       `https://wa.me/${clean}?text=${encodeURIComponent(templateText)}`,
       '_blank',
@@ -566,8 +575,6 @@ export function useCourierDashboard() {
     expandedItemsMap,
     isCourierOnline,
     courierOfflineReason,
-    courierMaxDistanceKm,
-    activeSlotSummaryLabel,
     isWaSheetOpen,
     selectedOrderForWa,
     isCompleteSheetOpen,
@@ -582,8 +589,6 @@ export function useCourierDashboard() {
     completedCodSummary,
     readyCount,
     deliveringCount,
-    codSummary,
-    formatCompactRupiah,
     fetchCourierOrders,
     toggleExpandItems,
     updateDeliveryStatus,

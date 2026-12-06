@@ -243,6 +243,13 @@ export function validateOrderStatusTransition(
     const isInternalCourierDelivery =
       orderType === 'delivery' &&
       (fulfillmentKind ? fulfillmentKind === 'internal_courier' : deliveryType === 'cafe_courier');
+    if (isInternalCourierDelivery && TERMINAL_ORDER_STATUSES.has(currentStatus)) {
+      return {
+        ok: false,
+        httpStatus: 409,
+        message: `Pesanan berstatus '${currentStatus}' sudah final dan tidak dapat diubah lagi`,
+      };
+    }
     const isAllowedCourierStep =
       (currentStatus === 'ready' && targetStatus === 'delivering') ||
       (currentStatus === 'delivering' && targetStatus === 'completed');

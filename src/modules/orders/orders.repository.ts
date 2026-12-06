@@ -516,7 +516,7 @@ export class OrdersRepository implements OnModuleInit, OnModuleDestroy {
     if (order.status === 'ready') {
       return !delivery?.courierId || (Boolean(actorCourierId) && delivery.courierId === actorCourierId);
     }
-    if (order.status === 'delivering' || order.status === 'completed') {
+    if (order.status === 'delivering' || order.status === 'completed' || order.status === 'cancelled') {
       return Boolean(actorCourierId) && delivery?.courierId === actorCourierId;
     }
     return false;
@@ -1818,6 +1818,9 @@ export class OrdersRepository implements OnModuleInit, OnModuleDestroy {
         updatePayload.confirmedAt = now;
       } else if (dto.status === 'completed') {
         if (!order.completedAt) updatePayload.completedAt = now;
+        if (actorRole === 'courier' && dto.note && !order.completionNotes) {
+          updatePayload.completionNotes = dto.note;
+        }
         if (isCodOrder && order.paymentStatus !== 'paid') {
           if (order.totalAmount > 0n) {
             const [existingPaid] = await tx

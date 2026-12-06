@@ -2,7 +2,6 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import {
-  AlertCircle,
   Eye,
   EyeOff,
   LayoutDashboard,
@@ -13,7 +12,9 @@ import {
   TrendingUp,
 } from 'lucide-vue-next';
 import StaffPageHeader from '@/components/StaffPageHeader.vue';
+import InlineErrorBanner from '@/components/InlineErrorBanner.vue';
 import { formatRupiah } from '@/api/client';
+import { classifyApiError, type ClassifiedError } from '@/utils/apiErrorClassifier';
 import { subscribeAdminOrderStream } from '@/composables/useAdminOrderStream';
 import { useAuthStore } from '@/stores/auth';
 import {
@@ -43,7 +44,7 @@ const RANGE_OPTIONS: Array<{ value: AnalyticsRange; label: string }> = [
 
 const selectedRange = ref<AnalyticsRange>('7d');
 const isLoading = ref(false);
-const fetchError = ref<string | null>(null);
+const fetchError = ref<ClassifiedError | null>(null);
 const showRevenue = ref(true);
 
 const displayRevenue = computed(() =>
@@ -122,10 +123,7 @@ async function fetchDashboard(range = selectedRange.value) {
     if (analyticsRes.status === 'fulfilled') {
       overview.value = analyticsRes.value;
     } else {
-      fetchError.value =
-        analyticsRes.reason instanceof Error
-          ? analyticsRes.reason.message
-          : 'Gagal memuat laporan overview dari server.';
+      fetchError.value = classifyApiError(analyticsRes.reason);
     }
 
     if (ratingRes.status === 'fulfilled') {
@@ -277,13 +275,13 @@ onUnmounted(() => {
         </section>
 
         <!-- Error Banner -->
-        <div
+        <InlineErrorBanner
           v-if="fetchError"
-          class="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2.5"
-        >
-          <AlertCircle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-          <p class="leading-relaxed">{{ fetchError }}</p>
-        </div>
+          :message="fetchError.message"
+          :kind="fetchError.kind"
+          :retrying="isLoading"
+          @retry="fetchDashboard()"
+        />
 
         <!-- 3. Grid 4 Kartu KPI -->
         <section aria-label="Indikator utama bisnis" class="grid grid-cols-2 gap-3">

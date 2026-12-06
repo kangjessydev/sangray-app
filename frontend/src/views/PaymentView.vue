@@ -39,6 +39,8 @@ import PaymentExpiredCard from '@/components/payment/PaymentExpiredCard.vue';
 import PaymentMethodLogo from '@/components/payment/PaymentMethodLogo.vue';
 import PaymentQrisCard from '@/components/payment/PaymentQrisCard.vue';
 import PaymentBankTransferCard from '@/components/payment/PaymentBankTransferCard.vue';
+import ErrorStateCard from '@/components/ErrorStateCard.vue';
+import { classifyApiError, type ClassifiedError } from '@/utils/apiErrorClassifier';
 
 interface PendingPaymentOrder {
   orderNumber: string;
@@ -91,6 +93,7 @@ const queryToken = computed(() =>
 const order = ref<PendingPaymentOrder | null>(null);
 const loadingOrder = ref(true);
 const loadError = ref<string | null>(null);
+const loadErrorClassified = ref<ClassifiedError | null>(null);
 const orderNotFound = ref(false);
 const instructionsError = ref<string | null>(null);
 const reloadingInstructions = ref(false);
@@ -419,6 +422,7 @@ async function loadOrder(opts?: { silent?: boolean }) {
   if (!opts?.silent) {
     loadingOrder.value = true;
     loadError.value = null;
+    loadErrorClassified.value = null;
     orderNotFound.value = false;
     instructionsError.value = null;
     isReuploadingProof.value = false;
@@ -578,13 +582,18 @@ async function loadOrder(opts?: { silent?: boolean }) {
     startCountdown();
   } catch (err: unknown) {
     if (!opts?.silent) {
-      order.value = null;
-      orderNotFound.value = true;
-      loadError.value =
-        err instanceof Error && err.message
-          ? err.message
-          : 'Gagal memuat data pembayaran dari server.';
-      stopCountdown();
+      const classified = classifyApiError(err, {
+        notFoundTitle: 'Pesanan Tidak Ditemukan',
+        notFoundMessage: id
+          ? `Data pembayaran untuk nomor pesanan #${id} tidak ditemukan atau token akses tidak valid.`
+          : 'Data pembayaran tidak ditemukan.',
+      });
+      loadErrorClassified.value = classified;
+      loadError.value = classified.message;
+      orderNotFound.value = classified.kind === 'not_found';
+      if (!order.value) {
+        stopCountdown();
+      }
     }
   } finally {
     isLoadingOrderInFlight = false;
@@ -1190,32 +1199,21 @@ onUnmounted(() => {
 
     <!-- NOT FOUND / ERROR STATE (TANPA SILENT FALLBACK) -->
     <main v-else-if="orderNotFound || !order" class="p-4">
-      <section class="rounded-3xl bg-white border border-gray-200/80 p-6 shadow-2xs text-center space-y-4">
-        <div class="h-12 w-12 rounded-2xl bg-amber-50 text-amber-700 mx-auto flex items-center justify-center">
-          <AlertCircle class="h-6 w-6 stroke-[2.2]" />
-        </div>
-        <div class="space-y-1.5">
-          <h2 class="text-base font-black text-gray-900 tracking-tight">
-            Pesanan Tidak Ditemukan
-          </h2>
-          <p class="text-xs text-gray-600 leading-relaxed">
-            {{
-              loadError ||
-              (orderId
-                ? `Data pembayaran untuk nomor pesanan #${orderId} tidak ditemukan atau token akses tidak valid.`
-                : 'Data pembayaran tidak ditemukan.')
-            }}
-          </p>
-        </div>
-        <div class="space-y-2.5 pt-1">
-          <button
-            type="button"
-            @click="loadOrder()"
-            class="w-full h-11 rounded-full bg-[#0F3822] text-white text-xs font-extrabold flex items-center justify-center gap-2 hover:bg-[#174E31] active:scale-[0.98] transition-[background-color,transform] cursor-pointer shadow-2xs"
-          >
-            <RefreshCw class="h-4 w-4" />
-            <span>Coba Muat Ulang</span>
-          </button>
+      <ErrorStateCard
+        :title="loadErrorClassified?.title ?? 'Pesanan Tidak Ditemukan'"
+        :message="
+          loadErrorClassified?.message ??
+          loadError ??
+          (orderId
+            ? `Data pembayaran untuk nomor pesanan #${orderId} tidak ditemukan atau token akses tidak valid.`
+            : 'Data pembayaran tidak ditemukan.')
+        "
+        :kind="loadErrorClassified?.kind ?? 'not_found'"
+        :retryable="loadErrorClassified?.retryable ?? false"
+        :retrying="loadingOrder"
+        @retry="loadOrder()"
+      >
+        <template #actions>
           <button
             type="button"
             @click="router.push('/pesanan')"
@@ -1232,8 +1230,8 @@ onUnmounted(() => {
             <Home class="h-4 w-4 text-[#0F3822]" />
             <span>Kembali ke Beranda</span>
           </button>
-        </div>
-      </section>
+        </template>
+      </ErrorStateCard>
     </main>
 
     <main v-else class="p-4 space-y-4">

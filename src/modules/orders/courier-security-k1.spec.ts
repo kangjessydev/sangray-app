@@ -9,6 +9,7 @@ import {
   orderStatusHistories,
 } from '../../database/schema';
 import { OrdersRepository } from './orders.repository';
+import { validateOrderStatusTransition } from './orders.dto';
 import { OperationsService } from '../operations/operations.module';
 
 function createFakeOrdersDb(state: {
@@ -315,5 +316,83 @@ describe('Fase K-1: Courier Security & Ownership Hardening', () => {
     assert.equal('paymentSettings' in result, false);
     assert.equal('storeOperations' in result, false);
     assert.equal('businessProfile' in result, false);
+  });
+
+  it('[RED-K1-05] canCourierAccessOrder mengizinkan kurir mengakses pesanan cancelled miliknya dan menolak cancelled milik kurir lain', () => {
+    const repo = new OrdersRepository({} as never, {} as never, {} as never);
+    const canAccess = (repo as any).canCourierAccessOrder.bind(repo);
+
+    assert.equal(
+      canAccess(
+        { status: 'cancelled', orderType: 'delivery' },
+        { deliveryType: 'cafe_courier', courierId: 'courier-1', pricingRuleSnapshot: { fulfillmentKind: 'internal_courier' } },
+        'courier-1',
+      ),
+      true,
+    );
+    assert.equal(
+      canAccess(
+        { status: 'cancelled', orderType: 'delivery' },
+        { deliveryType: 'cafe_courier', courierId: 'courier-2', pricingRuleSnapshot: { fulfillmentKind: 'internal_courier' } },
+        'courier-1',
+      ),
+      false,
+    );
+  });
+
+  it('[RED-K1-06] validateOrderStatusTransition mengembalikan 409 saat kurir menyentuh pesanan internal_courier yang sudah cancelled/completed', () => {
+    const resCancelled = validateOrderStatusTransition({
+      currentStatus: 'cancelled',
+      targetStatus: 'completed',
+      orderType: 'delivery',
+      paymentMethodCode: 'bank_transfer',
+      paymentStatus: 'paid',
+      deliveryType: 'cafe_courier',
+      fulfillmentKind: 'internal_courier',
+      isPayOnFulfillment: false,
+      actorRole: 'courier',
+    });
+    assert.equal(resCancelled.ok, false);
+    if (!resCancelled.ok) {
+      assert.equal(resCancelled.httpStatus, 409);
+    }
+  });
+
+  it('[RED-K1-07] updateOrderStatus oleh kurir ke completed menyimpan catatan penerima (dto.note) ke orders.completionNotes', async () => {
+    const state = {
+      orders: [
+        {
+          id: 'order-k1-07',
+          status: 'delivering',
+          orderType: 'delivery',
+          paymentMethodCodeSnapshot: 'bank_transfer',
+          paymentStatus: 'paid',
+          totalAmount: 42000n,
+          paymentExpiresAt: null,
+          completionNotes: null,
+        },
+      ],
+      deliveries: [
+        {
+          id: 'del-k1-07',
+          orderId: 'order-k1-07',
+          deliveryType: 'cafe_courier',
+          courierId: 'courier-1',
+          pricingRuleSnapshot: { fulfillmentKind: 'internal_courier' },
+        },
+      ],
+    };
+    const { db } = createFakeOrdersDb(state);
+    const repo = new OrdersRepository(db, {} as never, {} as never);
+    (repo as any).resolveCourierIdForActor = async () => 'courier-1';
+    (repo as any).findOrderById = async (id: string) => ({ id, completionNotes: state.orders[0].completionNotes });
+
+    await repo.updateOrderStatus(
+      'order-k1-07',
+      { status: 'completed', note: 'Pesanan selesai diantar (Titip di pos satpam)' } as never,
+      { id: 'user-courier-1', role: 'courier' },
+    );
+
+    assert.equal(state.orders[0].completionNotes, 'Pesanan selesai diantar (Titip di pos satpam)');
   });
 });

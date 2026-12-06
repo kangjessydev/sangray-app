@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router';
 import { registerUnauthorizedHandler } from '@/api/client';
 import { useAuthStore } from '@/stores/auth';
+import { useToastStore } from '@/stores/toast';
 
 export type StaffRole = 'ADMIN' | 'COURIER';
 export type BackendStaffRole = 'owner' | 'courier';
@@ -339,6 +340,7 @@ registerUnauthorizedHandler(() => {
   }
 
   isRedirectingUnauthorized = true;
+  useToastStore().error('Sesi Anda berakhir', 'Silakan masuk kembali untuk melanjutkan.');
   const currentFullPath = currentRoute.fullPath;
   const query =
     currentFullPath && currentFullPath !== '/login' ? { redirect: currentFullPath } : undefined;

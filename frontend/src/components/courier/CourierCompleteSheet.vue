@@ -1,14 +1,14 @@
 <script setup lang="ts">
-import { Check } from 'lucide-vue-next';
+import { Check, MapPin } from 'lucide-vue-next';
 import BottomSheet from '@/components/BottomSheet.vue';
-import { formatRupiah } from '@/api/client';
-import { needsCodCollection, QUICK_RECEIVER_CHIPS } from '@/composables/useCourierDashboard';
+import { QUICK_RECEIVER_CHIPS } from '@/composables/useCourierDashboard';
+import { parseDeliveryAddress } from '@/utils/adminOrderHelpers';
 
 defineProps<{
   open: boolean;
   order: any | null;
   receiverNote: string;
-  isCodCashReceived: boolean;
+  isCodCashReceived?: boolean;
   isSubmitting: boolean;
 }>();
 
@@ -30,6 +30,18 @@ const emit = defineEmits<{
     @update:open="emit('update:open', $event)"
   >
     <div v-if="order" class="space-y-4">
+      <div class="rounded-2xl bg-[#F7FAF8] border border-gray-200/80 p-3 flex items-start gap-2.5">
+        <MapPin class="h-4 w-4 text-[#0F3822] shrink-0 mt-0.5" aria-hidden="true" />
+        <div class="min-w-0 text-xs">
+          <p class="font-bold text-gray-900 truncate">
+            {{ order.customerName }} · {{ order.items?.length ?? 0 }} item
+          </p>
+          <p class="text-gray-600 line-clamp-2 leading-snug mt-0.5">
+            {{ parseDeliveryAddress(order.deliveryAddress).address }}
+          </p>
+        </div>
+      </div>
+
       <div>
         <label for="courier-receiver-note" class="block text-xs font-bold text-gray-700 mb-2">
           Diterima oleh:
@@ -40,9 +52,9 @@ const emit = defineEmits<{
             :key="chip"
             type="button"
             @click="emit('update:receiverNote', chip)"
-            class="whitespace-nowrap shrink-0 min-h-9 px-3.5 py-1.5 rounded-full text-xs font-bold transition-[background-color,color] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
+            class="whitespace-nowrap shrink-0 min-h-10 px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
             :class="receiverNote === chip
-              ? 'bg-[#0F3822] text-white'
+              ? 'bg-[#EAF1EC] text-[#0F3822] border border-[#0F3822]/30'
               : 'bg-gray-100 text-gray-700 hover:bg-gray-200'"
           >
             {{ chip }}
@@ -54,27 +66,10 @@ const emit = defineEmits<{
           @input="emit('update:receiverNote', ($event.target as HTMLInputElement).value)"
           type="text"
           maxlength="150"
-          placeholder="Catatan penerima..."
+          placeholder="Catatan penerima…"
           class="w-full h-12 rounded-xl border border-gray-200 px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F3822]"
         />
       </div>
-
-      <label
-        v-if="needsCodCollection(order)"
-        class="flex items-start gap-3 rounded-2xl bg-amber-50 border border-amber-200 p-3.5 cursor-pointer"
-      >
-        <input
-          :checked="isCodCashReceived"
-          @change="emit('update:isCodCashReceived', ($event.target as HTMLInputElement).checked)"
-          type="checkbox"
-          class="mt-0.5 h-5 w-5 shrink-0 rounded border-amber-400 accent-[#0F3822]"
-        />
-        <span class="text-xs text-amber-950 leading-snug">
-          Saya sudah menerima uang tunai COD sebesar
-          <strong class="font-black tabular-nums">{{ formatRupiah(order.totalAmount) }}</strong>
-          secara lunas.
-        </span>
-      </label>
     </div>
 
     <template v-if="order" #footer>
@@ -82,14 +77,11 @@ const emit = defineEmits<{
         <button
           type="button"
           @click="emit('confirm')"
-          :disabled="
-            isSubmitting ||
-            (needsCodCollection(order) && !isCodCashReceived)
-          "
-          class="w-full h-12 rounded-xl bg-[#0F3822] text-white text-sm font-extrabold flex items-center justify-center gap-2 hover:bg-[#0b2a19] transition-[background-color,opacity] duration-150 cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#0F3822]"
+          :disabled="isSubmitting"
+          class="w-full h-12 rounded-full bg-[#0F3822] text-white text-sm font-extrabold flex items-center justify-center gap-2 hover:bg-[#0b2a19] transition-colors duration-150 cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#0F3822]"
         >
           <Check class="h-4 w-4" aria-hidden="true" />
-          <span>Konfirmasi Selesai</span>
+          <span>{{ isSubmitting ? 'Menyimpan…' : 'Konfirmasi Selesai' }}</span>
         </button>
       </div>
     </template>

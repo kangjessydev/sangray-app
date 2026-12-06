@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import BottomNav from './components/BottomNav.vue';
 import StaffBottomNav from './components/StaffBottomNav.vue';
 import ToastContainer from './components/ToastContainer.vue';
+import GlobalOfflineBanner from './components/GlobalOfflineBanner.vue';
 import FloatingOrderBar from './components/FloatingOrderBar.vue';
 import OrderReviewModal from './components/OrderReviewModal.vue';
 import { useCartStore } from './stores/cart';
@@ -247,6 +248,8 @@ removeTransitionGuard = router.beforeEach((to, from) => {
   <div class="min-h-screen bg-gray-100 flex justify-center">
     <!-- Mobile Container Shell (Max-W-MD) -->
     <div class="w-full max-w-md min-h-screen bg-white shadow-2xl relative flex flex-col overflow-x-hidden">
+      <!-- Banner Status Offline Global (ADR-019) -->
+      <GlobalOfflineBanner />
       <!-- Banner Dering Mode Kasir (Global /admin/* saat ada pesanan baru) -->
       <div
         v-if="isCashierRinging && isStaffAdminSession"
